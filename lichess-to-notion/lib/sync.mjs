@@ -1,0 +1,92 @@
+// 取り込みの本体。キーで既存の行を探し、違う列だけを書く。本人の列には書かない。
+import { TABLES, ORDER } from "./schema.mjs";
+import { checkTypes } from "./setup.mjs";
+import { toNotion, fromNotion, same } from "./notion.mjs";
+import { deriveGame } from "./derive.mjs";
+import { coach } from "./coach.mjs";
+import { jstDate, mondayOf, addDays, weekTitle } from "./time.mjs";
+
+export class Table {
+  constructor(notion, name, ds, state, dry) { Object.assign(this, { notion, name, ds, dry, made: 0, changed: 0, kept: 0, skipped: 0 }); this.cols = TABLES[name].columns; this.key = TABLES[name].key; this.state = state[name] ??= {}; }
+  async load() {
+    this.rows = await this.notion.rows(this.ds, Object.keys(this.cols));
+    this.byKey = new Map(); this.doubles = [];
+    if (!this.key) return;
+    for (const r of this.rows) {
+      const k = r[this.key]; if (!k) continue;
+      if (this.byKey.has(k)) this.doubles.push(k); else { this.byKey.set(k, r); this.state[k] = r.id; }
+    }
+  }
+  /** 無ければ作り、あれば違う列だけ直す。本人がNotionで捨てた行は戻さない */
+  async upsert(want) {
+    for (const c of Object.keys(want)) if (this.cols[c]?.by !== "auto") throw new Error(`${this.name}の「${c}」は本人の列です`);
+    const k = want[this.key];
+    let row = this.byKey.get(k);
+    if (!row && this.state[k]) {
+      row = await this.recall(this.state[k]);
+      if (!row) { this.skipped++; return null; }
+      this.byKey.set(k, row); this.rows.push(row);
+    }
+    if (!row) {
+      this.made++;
+      row = { id: `dry-${this.name}-${k}`, ...Object.fromEntries(Object.entries(this.cols).map(([c, d]) => [c, d.type === "relation" ? [] : d.type === "checkbox" ? false : null])), ...want };
+      if (!this.dry) { row.id = (await this.notion.createPage(this.ds, this.encode(want), { name: this.key, value: k })).id; this.state[k] = row.id; }
+      this.byKey.set(k, row); this.rows.push(row); return row;
+    }
+    return this.patch(row, want);
+  }
+  async patch(row, want) {
+    const diff = Object.fromEntries(Object.entries(want).filter(([c, v]) => !same(this.cols[c].type, row[c], v)));
+    if (!Object.keys(diff).length) { this.kept++; return row; }
+    this.changed++;
+    if (!this.dry) await this.notion.updatePage(row.id, this.encode(diff));
+    return Object.assign(row, diff);
+  }
+  encode(o) { return Object.fromEntries(Object.entries(o).map(([c, v]) => [c, toNotion(this.cols[c].type, v)])); }
+  /** 前に作った行が一覧に無いとき、直接読む。捨ててあればnull */
+  async recall(id) {
+    try {
+      const p = await this.notion.page(id);
+      return p.in_trash ? null : { id, ...Object.fromEntries(Object.entries(p.properties).map(([c, v]) => [c, fromNotion(v)])) };
+    } catch (e) { if (e.status === 404) return null; throw e; }
+  }
+}
+
+export async function sync({ notion, cfg, ids, state, lichess, dry, now, log }) {
+  for (const t of ORDER) {
+    if (!ids?.[t]) throw new Error("表の番号がありません。先に node chess.mjs setup を動かしてください");
+    checkTypes(t, (await notion.dataSource(ids[t])).properties);
+  }
+  const T = Object.fromEntries(ORDER.map((t) => [t, new Table(notion, t, ids[t], state, dry)]));
+  for (const t of ORDER) await T[t].load();
+  for (const t of ORDER) if (T[t].doubles.length) log(`注意：「${t}」に同じキーの行が2つ以上あります：${T[t].doubles.slice(0, 5).join("、")}。先に見つかった行だけを直します`);
+
+  const week = (monday) => T.週.upsert({ 週: weekTitle(monday, cfg.planStart), 開始日キー: monday, 開始日: monday });
+  const weeks = new Map(), weekId = async (m) => { if (!weeks.has(m)) weeks.set(m, await week(m)); return weeks.get(m)?.id; };
+  const link = (id) => (id ? [id] : []);
+
+  const skip = {};
+  for (const g of lichess.games) {
+    const d = deriveGame(g, cfg.lichess);
+    if (d.skip) { skip[d.skip] = (skip[d.skip] ?? 0) + 1; continue; }
+    const row = await T.対局.upsert({ ...d.game, 週: link(await weekId(d.week)) });
+    if (row) for (const p of d.positions) await T.局面.upsert({ ...p, 対局: [row.id] });
+  }
+  // 手で書いた学習記録を、日付から週へつなぐ
+  for (const r of T.学習記録.rows) if (r.日付) await T.学習記録.patch(r, { 週: link(await weekId(mondayOf(r.日付.slice(0, 10)))) });
+
+  const data = { games: T.対局.rows, positions: T.局面.rows, studies: T.学習記録.rows };
+  const thisWeek = mondayOf(jstDate(now));
+  await weekId(thisWeek);
+  const touched = new Set([...weeks.keys(), addDays(thisWeek, -7), thisWeek].filter((k) => k <= thisWeek && T.週.byKey.has(k)));
+  let report;
+  for (const key of [...touched].sort()) {
+    const c = coach(key, data, cfg.limits, cfg.advice);
+    await T.週.upsert({ 開始日キー: key, ...c.numbers, 判定: c.judge.join("\n"), ...(key === thisWeek ? lichess.live(key) : {}) });
+    if (key === thisWeek) report = c;
+  }
+  const next = addDays(thisWeek, 7);
+  await weekId(next);
+  await T.週.upsert({ 開始日キー: next, 課題の案: report.proposals.map((p, i) => `${i + 1}. ${p}`).join("\n") });
+  return { T, skip, report, thisWeek, row: T.週.byKey.get(thisWeek) };
+}

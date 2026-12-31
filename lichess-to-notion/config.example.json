@@ -1,0 +1,31 @@
+{
+  "lichess": "your-lichess-name",
+  "since": "2027-01-01",
+  "planStart": "2027-01-04",
+  "parentPage": "",
+  "refetchDays": 28,
+  "limits": {
+    "kinds": [
+      "15+10レート戦"
+    ],
+    "window": 40,
+    "blunderPerGame": 1.65,
+    "timeLossRate": 0.1,
+    "classShare": 0.5,
+    "openingBadEval": -1.5,
+    "openingBadRate": 0.3,
+    "endgameDropRate": 0.3333,
+    "need": {
+      "blunder": 40,
+      "time": 20,
+      "class": 10,
+      "opening": 10,
+      "endgame": 6
+    }
+  },
+  "materials": [
+    "本の名前",
+    "オンライン講座の名前"
+  ],
+  "advice": {}
+}

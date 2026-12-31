@@ -1,0 +1,193 @@
+import { test, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { startMock } from "./mock.mjs";
+import { deriveGame, winPercent } from "../lib/derive.mjs";
+import { coach } from "../lib/coach.mjs";
+import { mondayOf, jstDate, weekTitle, stormDate } from "../lib/time.mjs";
+import { ADVICE } from "../lib/coach.mjs";
+import { TABLES, ORDER } from "../lib/schema.mjs";
+
+const root = new URL("..", import.meta.url).pathname;
+const sample = () => readFileSync(join(root, "test/sample-games.ndjson"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+const base = { ...JSON.parse(readFileSync(join(root, "config.example.json"), "utf8")), lichess: "sample-me" };
+const user = { perfs: { rapid: { games: 40, rating: 1623, rd: 71, prog: 5 }, puzzle: { games: 160, rating: 2405, rd: 80, prog: 0 } } };
+const storm = { high: { allTime: 37 }, days: [{ _id: "2027/1/20", score: 34, runs: 2 }, { _id: "2027/1/12", score: 39, runs: 1 }] };
+const puzzles = [{ date: 1, win: true, puzzle: { themes: ["fork"] } }, { date: 2, win: false, puzzle: { themes: ["quietMove"] } }, { date: 3, win: false, puzzle: { themes: ["quietMove", "endgame"] } }];
+const NOW = "2027-01-24T21:00:00+09:00", upTo = (iso) => sample().filter((g) => g.createdAt <= Date.parse(iso));
+
+const open = [];
+afterEach(() => { for (const f of open.splice(0)) f(); });
+async function world(opts = {}) {
+  const mock = await startMock({ games: upTo(NOW), user, storm, puzzles, ...opts });
+  const dir = mkdtempSync(join(tmpdir(), "chess-")), cfg = join(dir, "config.json");
+  writeFileSync(cfg, JSON.stringify({ ...base, parentPage: mock.parent }));
+  const run = (args, env = {}) => new Promise((ok) => {
+    const p = spawn(process.execPath, [join(root, "chess.mjs"), ...args, "--config", cfg, "--now", NOW], { env: { PATH: process.env.PATH, NOTION_BASE: mock.base, LICHESS_BASE: mock.base, NOTION_TOKEN: "test-token", ...env } });
+    let out = ""; p.stdout.on("data", (d) => (out += d)); p.stderr.on("data", (d) => (out += d)); p.on("close", (code) => ok({ code, out }));
+  });
+  open.push(() => { mock.close(); rmSync(dir, { recursive: true }); });
+  const writes = () => mock.log.filter((l) => /^(POST \/v1\/(pages|databases$)|PATCH)/.test(l.key)).length;
+  return { mock, dir, run, writes };
+}
+const ready = async (o) => { const w = await world(o); const r = await w.run(["setup"]); assert.equal(r.code, 0, r.out); return w; };
+
+test("setup: 表4つ、つながりの列名、ビューができ、2回目は増えない", async () => {
+  const w = await ready();
+  assert.deepEqual([...w.mock.dbs.values()].map((d) => d.title), ORDER);
+  const week = [...w.mock.ds.values()].find((d) => d.title === "週").properties;
+  assert.ok(week.対局 && week.学習記録);
+  assert.equal(w.mock.views.length, 8);
+  const r = await w.run(["setup"]);
+  assert.equal(r.code, 0, r.out); assert.match(r.out, /今ある表を使います/); assert.equal(w.mock.dbs.size, 4); assert.equal(w.mock.views.length, 8);
+});
+
+test("dry-runは何も書かない。syncを2回動かしても行は増えず、2回目は書き込み0件", async () => {
+  const w = await ready();
+  let n = w.writes(); let r = await w.run(["sync", "--dry-run"]);
+  assert.equal(r.code, 0, r.out); assert.equal(w.writes(), n);
+  r = await w.run(["sync"]); assert.equal(r.code, 0, r.out);
+  const games = w.mock.rows("対局"), pos = w.mock.rows("局面");
+  assert.equal(games.length, 42); assert.ok(pos.length > 20); assert.equal(new Set(games.map((g) => g["Lichess ID"])).size, 42);
+  assert.ok(games.every((g) => g.週.length === 1)); assert.ok(pos.every((p) => p.対局.length === 1));
+  n = w.writes(); r = await w.run(["sync"]);
+  assert.equal(r.code, 0, r.out); assert.equal(w.writes(), n, r.out);
+  assert.equal(w.mock.rows("対局").length, 42); assert.equal(w.mock.rows("局面").length, pos.length);
+  assert.equal(readdirSync(join(w.dir, "data/games")).length, 42);
+  assert.ok(!r.out.includes("test-token"));
+});
+
+test("手元の記録(state.json)を消しても、行は重複しない", async () => {
+  const w = await ready(); await w.run(["sync"]);
+  rmSync(join(w.dir, "data/state.json")); await w.run(["setup"]);
+  const r = await w.run(["sync"]); assert.equal(r.code, 0, r.out);
+  assert.equal(w.mock.rows("対局").length, 42); assert.equal(w.mock.dbs.size, 4);
+});
+
+test("あとから解析が付くと数字と局面だけが更新され、本人の列は残る", async () => {
+  const w = await ready(); await w.run(["sync"]);
+  const g = w.mock.games.find((x) => !x.analysis), row = w.mock.rows("対局").find((r) => r["Lichess ID"] === g.id);
+  const mine = w.mock.rows("局面")[0], rich = (s) => ({ rich_text: [{ type: "text", text: { content: s } }] });
+  w.mock.set(row.id, { 見直し済み: { checkbox: true }, 教訓: rich("取る前に相手の返事を見る") });
+  w.mock.set(mine.id, { 分類: { select: { name: "読み違えた" } }, 教訓: rich("途中の受けを飛ばした") });
+  const side = g.players.white.user.id === "sample-me" ? "white" : "black", n = g.moves.split(" ").length, k = side === "white" ? 9 : 10;
+  g.players[side].analysis = { inaccuracy: 0, mistake: 0, blunder: 1, acpl: 50, accuracy: 71 };
+  g.analysis = Array.from({ length: n }, (_, i) => ({ eval: i + 1 < k ? 0 : side === "white" ? -500 : 500 })); g.analysis[k - 1] = { ...g.analysis[k - 1], best: "e2e4", variation: "e4 e5", judgment: { name: "Blunder", comment: "" } };
+  const r = await w.run(["sync"]); assert.equal(r.code, 0, r.out);
+  const after = w.mock.rows("対局").find((x) => x.id === row.id);
+  assert.equal(after.大悪手, 1); assert.equal(after.解析済み, true); assert.equal(after.見直し済み, true); assert.equal(after.教訓, "取る前に相手の返事を見る"); assert.equal(after["10手目までの最低評価"], -5);
+  const p = w.mock.rows("局面").find((x) => x.キー === `${g.id}#${k}`); assert.equal(p.最善手, "e4"); assert.equal(p.勝率の低下, Math.round(50 - winPercent(-500)));
+  const kept = w.mock.rows("局面").find((x) => x.id === mine.id); assert.equal(kept.分類, "読み違えた"); assert.equal(kept.教訓, "途中の受けを飛ばした");
+});
+
+test("Notionで捨てた行は戻さない", async () => {
+  const w = await ready(); await w.run(["sync"]);
+  const row = w.mock.rows("対局")[0]; w.mock.pages.get(row.id).in_trash = true;
+  const r = await w.run(["sync"]); assert.equal(r.code, 0, r.out);
+  assert.equal(w.mock.rows("対局").length, 41); assert.match(r.out, /触らない 1/);
+});
+
+test("作成の応答だけ失敗しても重複しない。混雑(429)は待って続ける", async () => {
+  const w = await ready();
+  w.mock.fail.push({ on: "POST /v1/pages", after: w.mock.err(503, "service_unavailable", "maybe saved") });
+  w.mock.fail.push({ on: "POST /v1/pages", before: w.mock.err(429, "rate_limited", "slow down"), headers: { "retry-after": "1" } });
+  const r = await w.run(["sync"]); assert.equal(r.code, 0, r.out);
+  assert.equal(w.mock.fail.length, 0); assert.equal(w.mock.rows("対局").length, 42);
+  assert.equal(new Set(w.mock.rows("週").map((x) => x.開始日キー)).size, w.mock.rows("週").length);
+});
+
+test("途中で止まっても、次の回で続きから入る", async () => {
+  const w = await ready();
+  const rest = w.mock.games.splice(20); let r = await w.run(["sync"]); assert.equal(r.code, 0, r.out); assert.equal(w.mock.rows("対局").length, 20);
+  w.mock.games.push(...rest); w.mock.fail.push({ on: "POST /v1/pages", before: w.mock.err(400, "validation_error", "boom") });
+  r = await w.run(["sync"]); assert.equal(r.code, 1); assert.match(r.out, /止まりました/); assert.ok(!existsSync(join(w.dir, "data/lock")));
+  r = await w.run(["sync"]); assert.equal(r.code, 0, r.out); assert.equal(w.mock.rows("対局").length, 42);
+});
+
+test("列名が変わっていたら、書く前に止まる", async () => {
+  const w = await ready(); const d = [...w.mock.ds.values()].find((x) => x.title === "対局"); d.properties.結果2 = d.properties.結果; delete d.properties.結果;
+  const n = w.writes(), r = await w.run(["sync"]); assert.equal(r.code, 1); assert.match(r.out, /「結果」が無い/); assert.equal(w.writes(), n);
+});
+
+test("学習記録は日付から週へつながり、分が合計される。レートとStormも今週の行に入る", async () => {
+  const w = await ready();
+  const d = [...w.mock.ds.values()].find((x) => x.title === "学習記録"), id = "aaaaaaaa-0000-4000-8000-000000000000";
+  w.mock.pages.set(id, { id, parent: { type: "data_source_id", data_source_id: d.id }, in_trash: false, vals: {} });
+  w.mock.set(id, { 内容: { title: [{ type: "text", text: { content: "15章" } }] }, 日付: { date: { start: "2027-01-19" } }, 分: { number: 45 } });
+  const r = await w.run(["sync"], { LICHESS_TOKEN: "lichess-token" }); assert.equal(r.code, 0, r.out);
+  const wk = w.mock.rows("週").find((x) => x.開始日キー === "2027-01-18");
+  assert.equal(wk.勉強の分, 45); assert.equal(wk.ラピッド, 1623); assert.equal(wk.偏差, 71); assert.equal(wk["Storm最高(週)"], 34); assert.equal(wk["パズル(週)"], "3問、正解1問。間違いが多いテーマ：quietMove 2");
+  assert.deepEqual(w.mock.rows("学習記録")[0].週, [wk.id]);
+  const next = w.mock.rows("週").find((x) => x.開始日キー === "2027-01-25"); assert.match(next.課題の案, /^1\. /); assert.equal(next.今週の課題, "");
+});
+
+test("100件を超えても全部読んで重複しない", async () => {
+  const many = Array.from({ length: 130 }, (_, i) => ({ ...sample()[0], id: `many${String(i).padStart(4, "0")}`, createdAt: Date.parse("2027-01-05T00:00:00+09:00") + i * 36e5 }));
+  const w = await ready({ games: many }); await w.run(["sync"]);
+  rmSync(join(w.dir, "data/state.json")); await w.run(["setup"]); // 手元の記録に頼らず、Notionの一覧だけで見つける
+  const n = w.writes(); const r = await w.run(["sync"]);
+  assert.equal(r.code, 0, r.out); assert.equal(w.mock.rows("対局").length, 130); assert.equal(w.writes(), n);
+});
+
+test("対局0局でも動く。鍵が無い、接続先がおかしいときは止まる", async () => {
+  const w = await ready({ games: [] });
+  let r = await w.run(["sync"]); assert.equal(r.code, 0, r.out); assert.match(r.out, /1局だけ指して/);
+  r = await w.run(["preview"], { NOTION_TOKEN: "" }); assert.equal(r.code, 0, r.out);
+  r = await w.run(["sync"], { NOTION_TOKEN: "" }); assert.equal(r.code, 1); assert.match(r.out, /鍵がありません/);
+  r = await w.run(["sync"], { NOTION_BASE: "https://evil.example" }); assert.equal(r.code, 1); assert.match(r.out, /検査用/);
+});
+
+// ---- 計算
+const make = (o = {}) => ({ id: "abcd1234", rated: true, variant: "standard", speed: "rapid", createdAt: Date.parse("2027-01-10T23:59:00+09:00"), status: "resign", winner: "white", players: { white: { user: { id: "sample-me" }, rating: 1500, ratingDiff: 6 }, black: { user: { id: "x" }, rating: 1510 } }, moves: "e4 e5 Nf3 Nc6", clock: { initial: 900, increment: 10 }, ...o });
+test("Lichessの公式の例と同じ形の対局(引き分け、解析あり、AI相手、不成立、変則)", () => {
+  const doc = make({ speed: "blitz", status: "draw", winner: undefined, clock: { initial: 300, increment: 3, totalTime: 420 }, division: { middle: 22, end: 53 }, players: { white: { user: { id: "sample-me", name: "Sample-Me" }, rating: 2389, ratingDiff: 4, analysis: { inaccuracy: 5, mistake: 2, blunder: 1, acpl: 26, accuracy: 90, phases: { opening: 98 } } }, black: { user: { id: "y" }, rating: 2498 } }, moves: Array(125).fill("e4").join(" "), analysis: Array(125).fill({ eval: 8 }) });
+  const { game } = deriveGame(doc, "SAMPLE-me");
+  assert.equal(game.結果, "分"); assert.equal(game.持ち時間, "5+3"); assert.equal(game.区分, "その他"); assert.equal(game.大悪手, 1); assert.equal(game.終盤, "問題なし"); assert.equal(game["20手目の残り秒"], null);
+  const ai = make({ rated: false, players: { white: { user: { id: "sample-me" }, rating: 1500 }, black: { aiLevel: 3 } } }); assert.equal(deriveGame(ai, "sample-me").game.相手のレート, null);
+  assert.ok(deriveGame(make({ status: "aborted" }), "sample-me").skip); assert.ok(deriveGame(make({ variant: "chess960" }), "sample-me").skip); assert.ok(deriveGame(make(), "someone").skip);
+});
+test("黒番の評価の向き、詰みの評価、20手目の時計、時間切れ", () => {
+  const n = 44, clocks = Array.from({ length: n }, (_, i) => (i + 1) * 100), analysis = Array.from({ length: n }, () => ({ eval: 0 }));
+  analysis[9] = { mate: 3, best: "e7e5", variation: "e5", judgment: { name: "Blunder" } }; // 黒の5手目のあと、白に詰みがある
+  for (let i = 10; i < n; i++) analysis[i] = { eval: 400 };
+  const g = make({ status: "outoftime", winner: "white", players: { white: { user: { id: "x" }, rating: 1 }, black: { user: { id: "sample-me" }, rating: 2, analysis: { blunder: 1 } } }, moves: Array(n).fill("a6").join(" "), clocks, analysis, division: { middle: 8, end: 30 } });
+  const { game, positions } = deriveGame(g, "sample-me");
+  assert.equal(game.色, "黒"); assert.equal(game.結果, "負"); assert.equal(game.終わり方, "時間切れ"); assert.equal(game["20手目の残り秒"], 40); assert.equal(game["10手目までの最低評価"], -10); assert.equal(game.終盤, "問題なし");
+  assert.equal(positions.length, 1); assert.equal(positions[0].局面, "5... a6"); assert.equal(positions[0].場面, "中盤"); assert.equal(positions[0].リンク, "https://lichess.org/abcd1234/black#10");
+  assert.equal(deriveGame(make({ status: "outoftime", winner: undefined }), "sample-me").game.終わり方, "引き分け");
+});
+test("Stormの日付は、年末に年が1つ進んで返ることがある(2026-12-31に本物の応答で確認)", () => {
+  const now = Date.parse("2026-12-31T18:00:00+09:00");
+  assert.equal(stormDate("2027/12/30", now), "2026-12-30"); assert.equal(stormDate("2026/12/17", now), "2026-12-17"); assert.equal(stormDate("2027/1/5", Date.parse("2027-01-06T00:00:00+09:00")), "2027-01-05");
+});
+test("週は日本時間の月曜から。日曜の深夜は前の週", () => {
+  assert.equal(mondayOf(jstDate(Date.parse("2027-01-10T23:59:00+09:00"))), "2027-01-04"); assert.equal(mondayOf(jstDate(Date.parse("2027-01-11T00:00:00+09:00"))), "2027-01-11");
+  assert.equal(weekTitle("2027-01-04", "2027-01-04"), "第1週 1/4〜1/10"); assert.equal(weekTitle("2026-12-28", "2027-01-04"), "計画前 12/28〜1/3");
+});
+test("判定: 条件に当たると変えるのは1つだけ。局数が足りないうちは変えない", () => {
+  const g = (i, o) => ({ id: `g${i}`, 日時: `2027-01-${String(5 + (i % 5)).padStart(2, "0")}T20:00:00+09:00`, 区分: "15+10レート戦", 結果: "負", 終わり方: "投了", 解析済み: true, 大悪手: 2, 見直し済み: true, "10手目までの最低評価": 0, 終盤: "入らず", "20手目の残り秒": 300, ...o });
+  const pos = Array.from({ length: 10 }, (_, i) => ({ id: `p${i}`, 対局: [`g${i}`], 日付: "2027-01-05", 分類: i < 6 ? "読み違えた" : "気づかなかった" }));
+  let c = coach("2027-01-04", { games: Array.from({ length: 40 }, (_, i) => g(i, i < 5 ? { 終わり方: "時間切れ" } : {})), positions: pos, studies: [] }, base.limits);
+  assert.equal(c.numbers.局数, 40); assert.equal(c.numbers["大悪手/局"], 2); assert.match(c.proposals[0], /30\+20/); assert.equal(c.proposals.length, 1); assert.equal(c.later.length, 2);
+  c = coach("2027-01-04", { games: Array.from({ length: 10 }, (_, i) => g(i, { 終わり方: "時間切れ", 終盤: "入らず" })), positions: [], studies: [] }, base.limits);
+  assert.ok(!c.proposals.join().includes("30+20")); assert.match(c.judge[0], /あと10局/);
+  c = coach("2027-01-04", { games: Array.from({ length: 40 }, (_, i) => g(i, { 大悪手: i < 26 ? 2 : 1, 結果: "勝" })), positions: [], studies: [] }, base.limits); // ちょうど1.65
+  assert.ok(!c.proposals.join().includes("大悪手")); 
+});
+test("取り込みが書く列と本人の列は、表の定義で分かれている", () => {
+  for (const t of ORDER) for (const c of Object.values(TABLES[t].columns)) assert.ok(["auto", "me"].includes(c.by));
+});
+
+test("教材の選択肢と課題の文は、config.jsonの値が使われる", async () => {
+  const { setup } = await import("../lib/setup.mjs"); const { coach } = await import("../lib/coach.mjs");
+  let made; const stop = new Error("stop");
+  const fake = { children: async () => [], call: async (m, p, b) => { if (b.title[0].text.content === "学習記録") { made = b; throw stop; } return { id: "d", data_sources: [{ id: "s" }] }; }, dataSource: async () => ({ properties: {} }) };
+  await assert.rejects(setup(fake, { parentPage: "p", materials: ["教材A"] }, () => {}), stop);
+  assert.deepEqual(made.initial_data_source.properties.教材, { select: { options: [{ name: "教材A" }] } });
+  const games = Array.from({ length: 20 }, (_, i) => ({ id: `g${i}`, 日時: "2027-01-05T20:00:00+09:00", 区分: "15+10レート戦", 結果: "負", 終わり方: "時間切れ", 見直し済み: true, 解析済み: false }));
+  const run = (a) => coach("2027-01-04", { games, positions: [], studies: [] }, base.limits, a).proposals.join();
+  assert.ok(run().includes(ADVICE.時間切れ負け)); assert.ok(run({ 時間切れ負け: "独自の文" }).includes("独自の文"));
+});
