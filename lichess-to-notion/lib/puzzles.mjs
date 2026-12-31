@@ -1,4 +1,5 @@
 // 解いたパズルの履歴を、「パズル(週)」の文と、「パズルのテーマ」の行にする。通信はしない。
+import { jstStamp } from "./time.mjs";
 const PHASES = { opening: "序盤", middlegame: "中盤", endgame: "終盤" };
 // 形や狙いではない札。手数、形勢、問題の出どころなので、苦手を見る一覧からは外す
 const NOT_SKILL = new Set(["oneMove", "short", "long", "veryLong", "crushing", "advantage", "equality", "master", "masterVsMaster", "superGM", "mix", "healthyMix", "playerGames"]);
@@ -13,11 +14,15 @@ const NAMES = {
 const pct = (win, n) => `${Math.round((win / n) * 100)}%`;
 const show = ([name, { n, win }]) => `${name} ${pct(win, n)}（${n}問中${win}問）`;
 
-/** 札ごとの、解いた数と正解数 */
-function tally(list) {
+export const isSkill = (t) => !NOT_SKILL.has(t);
+export const isPhase = (t) => Boolean(PHASES[t]);
+export const themeName = (t) => PHASES[t] ?? NAMES[t] ?? t;
+
+/** 札ごとの、解いた数、正解数、問題の難しさの合計 */
+export function tally(list) {
   const by = new Map();
   for (const x of list) for (const t of new Set(x.puzzle?.themes ?? [])) {
-    const s = by.get(t) ?? { n: 0, win: 0 }; s.n++; if (x.win) s.win++; by.set(t, s);
+    const s = by.get(t) ?? { n: 0, win: 0, rating: 0 }; s.n++; s.rating += x.puzzle.rating ?? 0; if (x.win) s.win++; by.set(t, s);
   }
   return by;
 }
@@ -25,9 +30,18 @@ function tally(list) {
 export function bar(win, n) { const k = Math.round((win / n) * 10); return `${"█".repeat(k)}${"░".repeat(10 - k)} ${pct(win, n)}`; }
 
 /** 「パズルのテーマ」の行。1テーマ1行で、場面も入れる */
-export const themeRows = (list) => [...tally(list)].filter(([t]) => !NOT_SKILL.has(t)).map(([t, { n, win }]) => ({
-  テーマ: PHASES[t] ?? NAMES[t] ?? t, 棒: bar(win, n), "正解率(%)": Math.round((win / n) * 100), 解いた数: n, 正解数: win, 種類: PHASES[t] ? "場面" : "テーマ", キー: t,
+export const themeRows = (list) => [...tally(list)].filter(([t]) => isSkill(t)).map(([t, { n, win }]) => ({
+  テーマ: themeName(t), 棒: bar(win, n), "正解率(%)": Math.round((win / n) * 100), 解いた数: n, 正解数: win, 種類: isPhase(t) ? "場面" : "テーマ", キー: t,
 }));
+
+/** 「パズルの履歴」の行。1問1行 */
+export function historyRow(x) {
+  const all = x.puzzle.themes ?? [], phase = all.find(isPhase), skills = all.filter((t) => isSkill(t) && !isPhase(t)).map(themeName);
+  return {
+    問題: `${x.puzzle.rating ?? ""} ${skills.slice(0, 2).join("、") || (phase ? themeName(phase) : x.puzzle.id)}`.trim(), 結果: x.win ? "正解" : "不正解", 解いた日: jstStamp(x.date), 難しさ: x.puzzle.rating ?? null,
+    場面: phase ? themeName(phase) : null, テーマ: skills, リンク: `https://lichess.org/training/${x.puzzle.id}`, キー: `${x.puzzle.id}@${x.date}`,
+  };
+}
 
 /** min問以上解いたテーマだけを、正解率の低い順に最大top個出す。1問に札が複数付くので、合計は問題数と合わない */
 export function puzzleText(list, { min = 5, top = 5 } = {}) {

@@ -14,5 +14,7 @@ const u = encodeURIComponent;
 export const fetchGames = (user, sinceMs, token) => ndjson(`/api/games/user/${u(user)}?since=${sinceMs}&moves=true&clocks=true&evals=true&accuracy=true&opening=true&division=true&sort=dateAsc`, token);
 export const fetchUser = (user) => json(`/api/user/${u(user)}`);
 export const fetchStorm = (user) => json(`/api/storm/dashboard/${u(user)}?days=30`);
-/** 自分の鍵(puzzle:read)が要る */
-export const fetchPuzzles = (sinceMs, token) => ndjson(`/api/puzzle/activity?since=${sinceMs}`, token);
+/** 点の履歴。1日1点で、登録した日から */
+export const fetchHistory = (user, token) => json(`/api/user/${u(user)}/rating-history`, token);
+/** 自分の鍵(puzzle:read)が要る。sinceMsがnullなら、登録した日から全部 */
+export const fetchPuzzles = (sinceMs, token) => ndjson(`/api/puzzle/activity${sinceMs === null ? "" : `?since=${sinceMs}`}`, token);

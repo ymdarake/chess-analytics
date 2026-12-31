@@ -1,4 +1,4 @@
-// 5つの表の定義。by: "auto" は取り込みが書く列、"me" は本人が書く列。
+// 8つの表の定義。by: "auto" は取り込みが書く列、"me" は本人が書く列。
 // 取り込みは "me" の列に決して書かない。
 // title はNotionでの表の名前。無ければ項目名と同じ。
 const sel = (...names) => ({ type: "select", names });
@@ -73,12 +73,43 @@ export const TABLES = {
       { name: "正解率が低い順", type: "table", show: ["棒", "解いた数", "正解数", "種類"], filter: { property: "解いた数", number: { greater_than_or_equal_to: 5 } }, sorts: [["正解率(%)", "ascending"]] },
     ],
   },
+  月の記録: {
+    key: "月キー", optional: true,
+    columns: {
+      月: t("title"), 開始日: t("date"), パズルの棒: t("rich_text"), ラピッドの棒: t("rich_text"), 得意: t("rich_text"), 苦手: t("rich_text"), ひとこと: t("rich_text", "me"),
+      パズル点: t("number"), 解いた数: t("number"), "正解率(%)": t("number"), 問題の難しさ: t("number"),
+      ラピッド: t("number"), 局数: t("number"), 全対局: t("number"), "勝率(%)": t("number"), "大悪手/局": t("number"), 勉強の分: t("number"), 月キー: t("rich_text"),
+    },
+    views: [
+      { name: "月のまとめ", type: "table", show: ["パズルの棒", "解いた数", "正解率(%)", "得意", "苦手", "ラピッドの棒", "局数", "勝率(%)", "大悪手/局", "勉強の分", "ひとこと"], sorts: [["開始日", "descending"]] },
+    ],
+  },
+  テーマの推移: {
+    key: "キー", optional: true,
+    columns: {
+      月とテーマ: t("title"), テーマ: s("auto"), 月: t("date"), 棒: t("rich_text"), 点: t("number"), 解いた数: t("number"), 正解数: t("number"), "正解率(%)": t("number"), 種類: s("auto", "場面", "テーマ"), キー: t("rich_text"),
+    },
+    views: [
+      { name: "テーマごとの推移", type: "table", show: ["テーマ", "月", "棒", "解いた数", "正解率(%)"], sorts: [["テーマ", "ascending"], ["月", "ascending"]] },
+    ],
+  },
+  パズルの履歴: {
+    key: "キー", optional: true,
+    columns: {
+      問題: t("title"), 解き直し済み: t("checkbox", "me"), メモ: t("rich_text", "me"), 結果: s("auto", "正解", "不正解"), 解いた日: t("date"), 難しさ: t("number"),
+      場面: s("auto", "序盤", "中盤", "終盤"), テーマ: t("multi_select"), リンク: t("url"), キー: t("rich_text"),
+    },
+    views: [
+      { name: "間違えた問題", type: "table", show: ["リンク", "難しさ", "テーマ", "場面", "解いた日", "解き直し済み", "メモ"], filter: { and: [{ property: "結果", select: { equals: "不正解" } }, { property: "解き直し済み", checkbox: { equals: false } }] }, sorts: [["解いた日", "descending"]] },
+    ],
+  },
 };
-export const ORDER = ["週", "対局", "局面", "学習記録", "パズルのテーマ"];
+export const ORDER = ["週", "対局", "局面", "学習記録", "パズルのテーマ", "月の記録", "テーマの推移", "パズルの履歴"];
 export const titleOf = (table) => TABLES[table].title ?? table;
 
 export function columnConfig(col, ids) {
   if (col.type === "select") return { select: { options: col.names.map((name) => ({ name })) } };
+  if (col.type === "multi_select") return { multi_select: { options: [] } };
   if (col.type === "number") return { number: { format: "number" } };
   if (col.type === "relation") return { relation: { data_source_id: ids[col.to], type: "dual_property", dual_property: {} } };
   return { [col.type]: {} };

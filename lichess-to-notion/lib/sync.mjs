@@ -3,7 +3,9 @@ import { TABLES, ORDER } from "./schema.mjs";
 import { checkTypes } from "./setup.mjs";
 import { toNotion, fromNotion, same } from "./notion.mjs";
 import { deriveGame } from "./derive.mjs";
+import { historyRow } from "./puzzles.mjs";
 import { coach } from "./coach.mjs";
+import { monthRow, trendRows, monthOf } from "./months.mjs";
 import { jstDate, mondayOf, addDays, weekTitle } from "./time.mjs";
 
 export class Table {
@@ -29,7 +31,7 @@ export class Table {
     }
     if (!row) {
       this.made++;
-      row = { id: `dry-${this.name}-${k}`, ...Object.fromEntries(Object.entries(this.cols).map(([c, d]) => [c, d.type === "relation" ? [] : d.type === "checkbox" ? false : null])), ...want };
+      row = { id: `dry-${this.name}-${k}`, ...Object.fromEntries(Object.entries(this.cols).map(([c, d]) => [c, ["relation", "multi_select"].includes(d.type) ? [] : d.type === "checkbox" ? false : null])), ...want };
       if (!this.dry) { row.id = (await this.notion.createPage(this.ds, this.encode(want), { name: this.key, value: k })).id; this.state[k] = row.id; }
       this.byKey.set(k, row); this.rows.push(row); return row;
     }
@@ -91,11 +93,25 @@ export async function sync({ notion, cfg, ids, state, lichess, dry, now, log }) 
   let report;
   for (const key of [...touched].sort()) {
     const c = coach(key, data, cfg.limits, cfg.advice);
-    await T.週.upsert({ 開始日キー: key, ...c.numbers, 判定: c.judge.join("\n"), ...(key === thisWeek ? lichess.live(key) : {}) });
+    await T.週.upsert({ 開始日キー: key, ...c.numbers, 判定: c.judge.join("\n"), ...(key === thisWeek ? lichess.live(key) : lichess.week?.(key) ?? {}) });
     if (key === thisWeek) report = c;
   }
   const next = addDays(thisWeek, 7);
   await weekId(next);
   await T.週.upsert({ 開始日キー: next, 課題の案: report.proposals.map((p, i) => `${i + 1}. ${p}`).join("\n") });
+
+  // 月の記録と、テーマの推移
+  const byM = lichess.months, M = T.月の記録;
+  if (M) {
+    const months = new Set([monthOf(jstDate(now)), ...(byM?.keys() ?? []), ...(lichess.ends ? [...lichess.ends.puzzle.keys(), ...lichess.ends.rapid.keys()] : [])]);
+    for (const x of [...data.games.map((g) => g.日時), ...data.studies.map((s) => s.日付)]) if (x) months.add(monthOf(x.length === 10 ? x : jstDate(Date.parse(x))));
+    for (const m of [...months].sort()) await M.upsert(monthRow(m, data, { puzzles: byM && m >= (lichess.first ?? "") ? byM : null, ends: lichess.ends }, cfg.limits.kinds));
+  }
+  if (T.テーマの推移 && byM) for (const row of trendRows(byM)) await T.テーマの推移.upsert(row);
+  if (T.パズルの履歴 && lichess.puzzles) {
+    const H = T.パズルの履歴, fresh = lichess.puzzles.filter((x) => x.puzzle?.id && !H.byKey.has(`${x.puzzle.id}@${x.date}`)).length;
+    if (fresh > 50 && !dry) log(`パズルの履歴を${fresh}問書きます。終わるまで数分かかります`);
+    for (const x of lichess.puzzles) if (x.puzzle?.id) await H.upsert(historyRow(x));
+  }
   return { T, skip, report, thisWeek, row: T.週.byKey.get(thisWeek) };
 }

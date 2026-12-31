@@ -5,18 +5,19 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { Notion, secret } from "./lib/notion.mjs";
-import { fetchGames, fetchUser, fetchStorm, fetchPuzzles } from "./lib/lichess.mjs";
+import { fetchGames, fetchUser, fetchStorm, fetchPuzzles, fetchHistory } from "./lib/lichess.mjs";
 import { deriveGame } from "./lib/derive.mjs";
 import { setup } from "./lib/setup.mjs";
 import { sync } from "./lib/sync.mjs";
 import { ORDER } from "./lib/schema.mjs";
 import { coach } from "./lib/coach.mjs";
 import { puzzleText, themeRows } from "./lib/puzzles.mjs";
+import { byMonth, monthEnds, monthOf, prevMonth } from "./lib/months.mjs";
 import { dayMs, jstDate, addDays, weekTitle, mondayOf, stormDate } from "./lib/time.mjs";
 
 const HELP = `使い方: node chess.mjs <命令> [--dry-run] [--all] [--file 対局.ndjson] [--config 設定.json]
   preview  Lichessから読んで画面に出すだけ。Notionの鍵は要らない
-  setup    Notionに表を5つ作る(今ある表は使い回す)
+  setup    Notionに表を8つ作る(今ある表は使い回す)
   sync     取り込んで、週の数字と来週の課題の案を書く
   week     今週の数字、判定、来週の課題の案を画面に出す(書き込まない)
   --dry-run  syncで、書かずに件数だけ出す
@@ -43,22 +44,27 @@ async function loadGames(cfg) {
 }
 
 /** 今のレートなど、週の行に書く「いま」の値。取れない項目は書かない(前の値を残す) */
-async function loadLive(cfg) {
+async function loadLive(cfg, state = {}) {
   if (o.file) return () => ({});
   const token = secret("LICHESS_TOKEN", "chess-lichess"), miss = (n) => (e) => { log(`注意：${n}を取れませんでした（${e.message}）`); return null; };
   const user = await fetchUser(cfg.lichess).catch(miss("レート")), storm = await fetchStorm(cfg.lichess).catch(miss("Storm"));
-  const from = dayMs(addDays(jstDate(now), -29)); // 今日を入れて30日。今週の月曜は必ずこの中に入る
+  const history = await fetchHistory(cfg.lichess, token).catch(miss("点の履歴"));
+  // 初めて(または--all)は登録した日から全部。2回目からは前の月から。30日前のほうが古ければ、そこから
+  const today = jstDate(now), d30 = addDays(today, -29), first = state.history && !o.all ? prevMonth(monthOf(today)) : null;
+  const from = first === null ? null : dayMs([d30, `${first}-01`].sort()[0]);
   const puz = token ? await fetchPuzzles(from, token).catch(miss("パズルの履歴")) : null;
+  // 読んだ範囲より前の週は、数が欠けるので書かない
+  const week = (key) => (puz && (from === null || key >= jstDate(from)) ? { "パズル(週)": puzzleText(puz.filter((x) => { const d = jstDate(x.date); return d >= key && d <= addDays(key, 6); })) } : {});
   const live = (key) => {
     const out = {}, r = user?.perfs?.rapid, p = user?.perfs?.puzzle;
     if (r?.games) Object.assign(out, { ラピッド: r.rating, 偏差: r.rd });
     if (p?.games) Object.assign(out, { パズル点: p.rating, パズル累計: p.games });
     const days = (storm?.days ?? []).filter((d) => { const s = stormDate(d._id, now); return s >= key && s <= addDays(key, 6); });
     if (days.length) out["Storm最高(週)"] = Math.max(...days.map((d) => d.score));
-    if (puz) out["パズル(週)"] = puzzleText(puz.filter((x) => { const d = jstDate(x.date); return d >= key && d <= addDays(key, 6); }));
-    return out;
+    return Object.assign(out, week(key));
   };
-  return Object.assign(live, { themes: puz && themeRows(puz) });
+  const ends = history?.length ? { puzzle: monthEnds(history, "Puzzles"), rapid: monthEnds(history, "Rapid") } : null;
+  return Object.assign(live, { week, puzzles: puz, themes: puz && themeRows(puz.filter((x) => jstDate(x.date) >= d30)), months: puz && byMonth(puz, first), first, ends });
 }
 
 function needNotion() {
@@ -108,6 +114,7 @@ async function main() {
       const before = state.ids; state.ids = await setup(notion, cfg, log);
       // 表が別のものに替わったら、前の表の行の記録は捨てる。残すと「本人が捨てた行」と見なし、新しい表に書かない
       for (const t of ORDER) if (before[t] !== state.ids[t]) delete state.pages[t];
+      if (["月の記録", "テーマの推移", "パズルの履歴"].some((t) => before[t] !== state.ids[t])) delete state.history;
       save(statePath, JSON.stringify(state, null, 1));
     };
     if (cmd === "setup") {
@@ -117,9 +124,10 @@ async function main() {
     const dry = cmd === "week" || Boolean(o["dry-run"]);
     // 更新で表が増えたときは、setupを打ち直さなくても足す
     if (!dry && ORDER.some((t) => state.ids[t]) && ORDER.some((t) => !state.ids[t])) await prepare();
-    const live = await loadLive(cfg), games = await loadGames(cfg);
+    const live = await loadLive(cfg, state), games = await loadGames(cfg);
     try {
-      const r = await sync({ notion, cfg, ids: state.ids, state: state.pages, lichess: { games, live, themes: live.themes }, dry, now, log });
+      const r = await sync({ notion, cfg, ids: state.ids, state: state.pages, lichess: { games, live, ...live }, dry, now, log });
+      if (!dry && live.months && r.T.月の記録 && r.T.テーマの推移 && r.T.パズルの履歴) state.history = true; // 過去の月は書き終えた
       if (cmd === "sync") {
         for (const [t, x] of Object.entries(r.T)) if (x.key) log(`${t}：${dry ? "作る予定" : "作った"} ${x.made}、${dry ? "直す予定" : "直した"} ${x.changed}${x.skipped ? `、捨てた行なので触らない ${x.skipped}` : ""}`);
         for (const [why, n] of Object.entries(r.skip)) log(`対象外 ${n}局：${why}`);

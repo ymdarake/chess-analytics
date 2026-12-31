@@ -2,9 +2,9 @@
 import http from "node:http";
 const uuid = (n) => `${String(n).padStart(8, "0")}-0000-4000-8000-000000000000`;
 const err = (status, code, message, extra = {}) => ({ status, body: { object: "error", status, code, message, ...extra } });
-const TYPES = ["title", "rich_text", "number", "select", "date", "checkbox", "url", "relation"];
+const TYPES = ["title", "rich_text", "number", "select", "date", "checkbox", "url", "relation", "multi_select"];
 
-export function startMock({ games = [], user = null, storm = null, puzzles = null } = {}) {
+export function startMock({ games = [], user = null, storm = null, puzzles = null, history = [] } = {}) {
   let seq = 1; const dbs = new Map(), ds = new Map(), pages = new Map(), views = [], log = [], fail = [];
   const PARENT = uuid(1); seq = 2;
   const rt = (a) => a.map((x) => { if ((x.text?.content ?? "").length > 2000) throw err(400, "validation_error", "text too long"); return { type: "text", plain_text: x.text.content, text: x.text }; });
@@ -31,6 +31,7 @@ export function startMock({ games = [], user = null, storm = null, puzzles = nul
       if (p.type === "number" && x !== null && typeof x !== "number") throw err(400, "validation_error", `${k} should be a number`);
       if (p.type === "date" && x) { if (Number.isNaN(Date.parse(x.start))) throw err(400, "validation_error", "bad date"); x = { start: x.start.length > 10 ? x.start.replace(/:\d\d\+09:00$/, ":00.000+09:00") : x.start, end: null }; }
       if (p.type === "select" && x) { if (!p.select.options.some((o) => o.name === x.name)) p.select.options.push({ name: x.name }); x = { name: x.name, id: "o" }; }
+      if (p.type === "multi_select") for (const o of x) if (o.name.includes(",")) throw err(400, "validation_error", "commas not allowed");
       if (p.type === "relation") {
         for (const r of x) if (pages.get(r.id)?.parent.data_source_id !== p.relation.data_source_id) throw err(400, "validation_error", "relation page not found");
         const td = ds.get(p.relation.data_source_id), bp = Object.values(td.properties).find((q) => q.id === p.relation.dual_property.synced_property_id);
@@ -39,7 +40,7 @@ export function startMock({ games = [], user = null, storm = null, puzzles = nul
       page.vals[p.id] = x;
     }
   };
-  const empty = { title: [], rich_text: [], relation: [], checkbox: false };
+  const empty = { title: [], rich_text: [], relation: [], multi_select: [], checkbox: false };
   const out = (page, only) => {
     const d = ds.get(page.parent.data_source_id), properties = {};
     for (const p of Object.values(d.properties)) if (!only || p.type === "title" || only.has(p.name) || only.has(p.id)) properties[p.name] = { id: p.id, type: p.type, [p.type]: page.vals[p.id] ?? empty[p.type] ?? null };
@@ -91,8 +92,9 @@ export function startMock({ games = [], user = null, storm = null, puzzles = nul
     if (!H["user-agent"]?.startsWith("chess-notion-importer")) throw err(400, "ua", "User-Agent");
     const P = url.pathname;
     if (P.startsWith("/api/games/user/")) return games.filter((g) => g.createdAt >= Number(url.searchParams.get("since"))).map((g) => JSON.stringify(g)).join("\n") + "\n";
+    if (P.endsWith("/rating-history")) return history;
     if (P.startsWith("/api/user/")) return user; if (P.startsWith("/api/storm/")) return storm;
-    if (P === "/api/puzzle/activity") { if (H.authorization !== "Bearer lichess-token") throw err(401, "", "No such token"); return puzzles.map((x) => JSON.stringify(x)).join("\n"); }
+    if (P === "/api/puzzle/activity") { if (H.authorization !== "Bearer lichess-token") throw err(401, "", "No such token"); return puzzles.filter((x) => x.date >= Number(url.searchParams.get("since") ?? 0)).map((x) => JSON.stringify(x)).join("\n"); }
     throw err(404, "", P);
   };
   const server = http.createServer((req, res) => {
@@ -110,7 +112,7 @@ export function startMock({ games = [], user = null, storm = null, puzzles = nul
   });
   return new Promise((ok) => server.listen(0, "127.0.0.1", () => ok({
     base: `http://127.0.0.1:${server.address().port}`, parent: PARENT, log, fail, views, pages, dbs, ds, err, games,
-    rows: (t) => { const d = [...ds.values()].find((x) => x.title === t); return [...pages.values()].filter((p) => p.parent.data_source_id === d.id && !p.in_trash).map((p) => ({ id: p.id, ...Object.fromEntries(Object.entries(out(p).properties).map(([k, v]) => [k, Array.isArray(v[v.type]) ? (v.type === "relation" ? v.relation.map((r) => r.id) : v[v.type].map((x) => x.plain_text).join("")) : v[v.type]?.name ?? v[v.type]?.start ?? v[v.type]])) })); },
+    rows: (t) => { const d = [...ds.values()].find((x) => x.title === t); return [...pages.values()].filter((p) => p.parent.data_source_id === d.id && !p.in_trash).map((p) => ({ id: p.id, ...Object.fromEntries(Object.entries(out(p).properties).map(([k, v]) => [k, Array.isArray(v[v.type]) ? (v.type === "relation" ? v.relation.map((r) => r.id) : v.type === "multi_select" ? v.multi_select.map((o) => o.name) : v[v.type].map((x) => x.plain_text).join("")) : v[v.type]?.name ?? v[v.type]?.start ?? v[v.type]])) })); },
     set: (id, props) => { const p = pages.get(id); setVals(p, ds.get(p.parent.data_source_id), props); },
     close: () => server.close(),
   })));

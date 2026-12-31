@@ -9,6 +9,7 @@ import { deriveGame, winPercent } from "../lib/derive.mjs";
 import { coach } from "../lib/coach.mjs";
 import { mondayOf, jstDate, weekTitle, stormDate } from "../lib/time.mjs";
 import { ADVICE } from "../lib/coach.mjs";
+import { score, scoreBar, monthEnds, prevMonth } from "../lib/months.mjs";
 import { puzzleText, bar } from "../lib/puzzles.mjs";
 import { TABLES, ORDER, titleOf } from "../lib/schema.mjs";
 
@@ -36,21 +37,21 @@ async function world(opts = {}) {
 }
 const ready = async (o) => { const w = await world(o); const r = await w.run(["setup"]); assert.equal(r.code, 0, r.out); return w; };
 
-test("setup: 表5つ、つながりの列名、ビューができ、2回目は増えない", async () => {
+test("setup: 表8つ、つながりの列名、ビューができ、2回目は増えない", async () => {
   const w = await ready();
   assert.deepEqual([...w.mock.dbs.values()].map((d) => d.title), ORDER.map(titleOf));
   const week = [...w.mock.ds.values()].find((d) => d.title === "週の記録").properties;
   assert.ok(week.対局 && week.学習記録);
-  assert.equal(w.mock.views.length, 9);
+  assert.equal(w.mock.views.length, 12);
   const r = await w.run(["setup"]);
-  assert.equal(r.code, 0, r.out); assert.match(r.out, /今ある表を使います/); assert.equal(w.mock.dbs.size, 5); assert.equal(w.mock.views.length, 9);
+  assert.equal(r.code, 0, r.out); assert.match(r.out, /今ある表を使います/); assert.equal(w.mock.dbs.size, 8); assert.equal(w.mock.views.length, 12);
 });
 
 test("setup: ビューが1つ欠けていたら、もう一度動かすとそれだけ足す", async () => {
   const w = await ready();
   w.mock.views.splice(w.mock.views.findIndex((v) => v.name === "分類ごと"), 1);
   const r = await w.run(["setup"]); assert.equal(r.code, 0, r.out);
-  assert.match(r.out, /足りないビュー「分類ごと」を足しました/); assert.equal(w.mock.views.length, 9); assert.equal(w.mock.dbs.size, 5);
+  assert.match(r.out, /足りないビュー「分類ごと」を足しました/); assert.equal(w.mock.views.length, 12); assert.equal(w.mock.dbs.size, 8);
 });
 
 test("dry-runは何も書かない。syncを2回動かしても行は増えず、2回目は書き込み0件", async () => {
@@ -72,7 +73,7 @@ test("手元の記録(state.json)を消しても、行は重複しない", async
   const w = await ready(); await w.run(["sync"]);
   rmSync(join(w.dir, "data/state.json")); await w.run(["setup"]);
   const r = await w.run(["sync"]); assert.equal(r.code, 0, r.out);
-  assert.equal(w.mock.rows("対局").length, 42); assert.equal(w.mock.dbs.size, 5);
+  assert.equal(w.mock.rows("対局").length, 42); assert.equal(w.mock.dbs.size, 8);
 });
 
 test("あとから解析が付くと数字と局面だけが更新され、本人の列は残る", async () => {
@@ -93,7 +94,7 @@ test("あとから解析が付くと数字と局面だけが更新され、本�
 
 test("setup: 前の名前「週」の表があれば、そのまま使う。両方あれば止まる", async () => {
   const w = await ready(); const db = [...w.mock.dbs.values()].find((d) => d.title === "週の記録"); db.title = "週";
-  let r = await w.run(["setup"]); assert.equal(r.code, 0, r.out); assert.equal(w.mock.dbs.size, 5); assert.equal(db.title, "週");
+  let r = await w.run(["setup"]); assert.equal(r.code, 0, r.out); assert.equal(w.mock.dbs.size, 8); assert.equal(db.title, "週");
   w.mock.dbs.set("other", { ...db, id: "other", title: "週の記録" });
   r = await w.run(["setup"]); assert.equal(r.code, 1); assert.match(r.out, /「週の記録」か「週」という表が2つ/);
 });
@@ -183,11 +184,42 @@ test("パズルのテーマの表：30日ぶんを1テーマ1行で書き、週�
   assert.equal(bar(0, 5), "░░░░░░░░░░ 0%"); assert.equal(bar(5, 5), "██████████ 100%");
 });
 
+test("月の記録とテーマの推移：初回は過去の全部の月を書き、2回目は書き込み0件。前の月より古い行は残る", async () => {
+  const at = (d) => Date.parse(`${d}T12:00:00+09:00`), many = (n, d, win, rating, ...themes) => Array.from({ length: n }, (_, i) => ({ date: at(d) + i * 6e4, win, puzzle: { id: `${themes[0]}${win ? "w" : "l"}${i}`, rating, themes } }));
+  const list = [...many(4, "2025-03-31", true, 2000, "fork", "long"), ...many(6, "2025-03-31", false, 2000, "fork"), ...many(5, "2027-01-04", true, 2300, "fork"), ...many(3, "2027-01-04", true, 2300, "pin")];
+  const history = [{ name: "Puzzles", points: [[2025, 2, 30, 1900], [2025, 2, 31, 1950], [2027, 0, 4, 2410]] }, { name: "Rapid", points: [[2027, 0, 5, 1600]] }];
+  const w = await ready({ puzzles: list, history }), key = { LICHESS_TOKEN: "lichess-token" }, rows = (t) => w.mock.rows(t);
+  const d = [...w.mock.ds.values()].find((x) => x.title === "学習記録"), id = "aaaaaaaa-0000-4000-8000-000000000000";
+  w.mock.pages.set(id, { id, parent: { type: "data_source_id", data_source_id: d.id }, in_trash: false, vals: {} }); w.mock.set(id, { 内容: { title: [{ type: "text", text: { content: "昔の勉強" } }] }, 日付: { date: { start: "2025-03-31" } } });
+  const oldWeek = () => rows("週の記録").find((x) => x.開始日キー === "2025-03-31")["パズル(週)"];
+  let r = await w.run(["sync"], key); assert.equal(r.code, 0, r.out);
+  const m = (k) => rows("月の記録").find((x) => x.月キー === k), t = (k) => rows("テーマの推移").find((x) => x.キー === k);
+  assert.deepEqual([m("2025-03").月, m("2025-03").パズル点, m("2025-03").解いた数, m("2025-03")["正解率(%)"], m("2025-03").問題の難しさ, m("2025-03").局数], ["2025年3月", 1950, 10, 40, 2000, 0]);
+  assert.equal(m("2027-01").パズル点, 2410); assert.equal(m("2027-01").ラピッドの棒, "████████░░░░░░░░ 1600"); assert.ok(m("2027-01").全対局 === 42);
+  assert.deepEqual([t("2025-03:fork").点, t("2025-03:fork").テーマ, t("2025-03:fork").棒], [1900, "フォーク", "█████░░░░░░░░░░░ 1900"]);
+  assert.equal(t("2027-01:fork").点, 2800); assert.equal(t("2027-01:pin"), undefined); assert.equal(t("2025-03:long"), undefined);
+  const h = rows("パズルの履歴"), one = h.find((x) => x.キー.startsWith("forkl0@")); assert.equal(h.length, 18);
+  assert.deepEqual([one.問題, one.結果, one.難しさ, one.テーマ, one.リンク, one.解いた日.slice(0, 10)], ["2000 フォーク", "不正解", 2000, ["フォーク"], "https://lichess.org/training/forkl0", "2025-03-31"]);
+  w.mock.set(one.id, { 解き直し済み: { checkbox: true } });
+  assert.match(oldWeek(), /^10問、正解4問/);
+  const n = w.writes(); r = await w.run(["sync"], key); assert.equal(r.code, 0, r.out); assert.equal(w.writes(), n, r.out); assert.match(oldWeek(), /^10問/);
+  assert.equal(m("2025-03").解いた数, 10); assert.equal(rows("テーマの推移").length, 2);
+  r = await w.run(["sync"]); assert.equal(r.code, 0, r.out); assert.equal(m("2027-01").解いた数, 8); // 鍵が無い日は、パズルの数字を消さない
+  const me = m("2027-01"); w.mock.set(me.id, { ひとこと: { rich_text: [{ type: "text", text: { content: "よくやった" } }] } });
+  r = await w.run(["sync", "--all"], key); assert.equal(m("2027-01").ひとこと, "よくやった"); assert.equal(rows("月の記録").length, 2); assert.equal(rows("パズルの履歴").length, 18); assert.equal(rows("パズルの履歴").find((x) => x.id === one.id).解き直し済み, true);
+});
+
+test("月の計算：点の式、棒、月の最後の点、年またぎ", () => {
+  assert.equal(score({ n: 10, win: 5, rating: 20000 }), 2000); assert.equal(scoreBar(2412, 1400), "██████████░░░░░░ 2412");
+  assert.equal(scoreBar(900, 1400), "░░░░░░░░░░░░░░░░ 900"); assert.equal(scoreBar(null, 1400), ""); assert.equal(prevMonth("2027-01"), "2026-12"); assert.equal(prevMonth("2027-10"), "2027-09");
+  assert.equal(monthEnds([{ name: "Puzzles", points: [[2026, 11, 31, 2412], [2026, 11, 2, 2300]] }], "Puzzles").get("2026-12"), 2412); assert.equal(monthEnds(null, "Puzzles").size, 0);
+});
+
 test("前の版から更新しても、syncだけで新しい表が足される。Notionで先に作った表は使い回す", async () => {
   const w = await ready(), p = join(w.dir, "data/state.json"), key = { LICHESS_TOKEN: "lichess-token" };
   const old = () => { const s = JSON.parse(readFileSync(p, "utf8")); delete s.ids.パズルのテーマ; writeFileSync(p, JSON.stringify(s)); };
   old(); let r = await w.run(["sync", "--dry-run"], key); assert.equal(r.code, 0, r.out); assert.doesNotMatch(r.out, /パズルのテーマ：/);
-  r = await w.run(["sync"], key); assert.equal(r.code, 0, r.out); assert.match(r.out, /パズルのテーマ：今ある表を使います/); assert.equal(w.mock.dbs.size, 5); assert.equal(w.mock.rows("パズルのテーマ").length, 3);
+  r = await w.run(["sync"], key); assert.equal(r.code, 0, r.out); assert.match(r.out, /パズルのテーマ：今ある表を使います/); assert.equal(w.mock.dbs.size, 8); assert.equal(w.mock.rows("パズルのテーマ").length, 3);
   for (const [k, d] of w.mock.dbs) if (d.title === "パズルのテーマ") w.mock.dbs.delete(k);
   for (const [k, d] of w.mock.ds) if (d.title === "パズルのテーマ") w.mock.ds.delete(k);
   old(); r = await w.run(["sync"], key); assert.equal(r.code, 0, r.out); assert.match(r.out, /パズルのテーマ：作りました/); assert.equal(w.mock.rows("パズルのテーマ").length, 3);
