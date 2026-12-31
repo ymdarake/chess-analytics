@@ -58,6 +58,14 @@ export class Notion {
       out.push(...r.results); if (!r.has_more) return out; cursor = r.next_cursor;
     }
   }
+  async viewNames(database_id) {
+    const out = [];
+    for (let cursor; ;) {
+      const r = await this.call("GET", `/v1/views?database_id=${database_id}${cursor ? `&start_cursor=${cursor}` : ""}`);
+      for (const v of r.results) out.push((await this.call("GET", `/v1/views/${v.id}`)).name);
+      if (!r.has_more) return out; cursor = r.next_cursor;
+    }
+  }
   /** 全部の行を { id, 列名: 値 } で返す */
   async rows(ds, columns, filter) {
     const q = columns.map((c) => `filter_properties[]=${encodeURIComponent(c)}`).join("&");

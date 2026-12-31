@@ -45,6 +45,13 @@ test("setup: 表4つ、つながりの列名、ビューができ、2回目は�
   assert.equal(r.code, 0, r.out); assert.match(r.out, /今ある表を使います/); assert.equal(w.mock.dbs.size, 4); assert.equal(w.mock.views.length, 8);
 });
 
+test("setup: ビューが1つ欠けていたら、もう一度動かすとそれだけ足す", async () => {
+  const w = await ready();
+  w.mock.views.splice(w.mock.views.findIndex((v) => v.name === "分類ごと"), 1);
+  const r = await w.run(["setup"]); assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /足りないビュー「分類ごと」を足しました/); assert.equal(w.mock.views.length, 8); assert.equal(w.mock.dbs.size, 4);
+});
+
 test("dry-runは何も書かない。syncを2回動かしても行は増えず、2回目は書き込み0件", async () => {
   const w = await ready();
   let n = w.writes(); let r = await w.run(["sync", "--dry-run"]);

@@ -28,7 +28,11 @@ export async function setup(notion, cfg, log) {
       log(`${table}：作りました`);
     }
     await nameBackLinks(notion, table, ids, log);
-    if (!found.length) for (const v of views) await makeView(notion, db.id, ids[table], v, log);
+    const missing = found.length ? await missingViews(notion, db.id, table, views, log) : views;
+    if (missing.length) {
+      const props = (await notion.dataSource(ids[table])).properties;
+      for (const v of missing) if (await makeView(notion, db.id, ids[table], v, props, log) && found.length) log(`${table}：足りないビュー「${v.name}」を足しました`);
+    }
   }
   return ids;
 }
@@ -46,15 +50,23 @@ async function nameBackLinks(notion, table, ids, log) {
   }
 }
 
-async function makeView(notion, database_id, data_source_id, v, log) {
+/** 今ある表に無いビューだけを返す。読めないときは、重複を避けて何も足さない */
+async function missingViews(notion, database_id, table, views, log) {
+  try { const have = new Set(await notion.viewNames(database_id)); return views.filter((v) => !have.has(v.name)); }
+  catch (e) { log(`注意：「${table}」のビューを読めませんでした（${e.message}）。ビューは足しません`); return []; }
+}
+
+// 並べる列や絞り込みは列名で指定できるが、ボードを分ける列だけは番号(ID)でないと断られる
+async function makeView(notion, database_id, data_source_id, v, props, log) {
   const properties = v.show.map((property_id) => ({ property_id, visible: true }));
-  const configuration = { type: v.type, properties, ...(v.group && { group_by: { type: "select", property_id: v.group, sort: { type: "manual" } } }) };
+  const configuration = { type: v.type, properties, ...(v.group && { group_by: { type: "select", property_id: props[v.group]?.id, sort: { type: "manual" } } }) };
   try {
     await notion.call("POST", "/v1/views", {
       database_id, data_source_id, name: v.name, type: v.type, configuration,
       ...(v.filter && { filter: v.filter }), ...(v.sorts && { sorts: v.sorts.map(([property, direction]) => ({ property, direction })) }),
     });
-  } catch (e) { log(`注意：ビュー「${v.name}」を作れませんでした（${e.message}）。READMEの表を見て手で作ってください`); }
+    return true;
+  } catch (e) { log(`注意：ビュー「${v.name}」を作れませんでした（${e.message}）。READMEの表を見て手で作ってください`); return false; }
 }
 
 export function checkTypes(table, have, strict = true) {

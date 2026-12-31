@@ -82,7 +82,9 @@ export function startMock({ games = [], user = null, storm = null, puzzles = nul
     }
     if (P === "/v1/pages" && m === "POST") { const d = ds.get(b.parent.data_source_id); const p = { id: uuid(seq++), parent: { type: "data_source_id", data_source_id: d.id }, in_trash: false, vals: {} }; setVals(p, d, b.properties); pages.set(p.id, p); return out(p); }
     if ((r = /^\/v1\/pages\/([^/]+)$/.exec(P))) { const p = pages.get(r[1]); if (!p) throw err(404, "object_not_found", "page"); if (m === "PATCH") { if ("in_trash" in b) p.in_trash = b.in_trash; if (b.properties) setVals(p, ds.get(p.parent.data_source_id), b.properties); } return out(p); }
-    if (P === "/v1/views") { const d = ds.get(b.data_source_id); for (const c of b.configuration.properties) if (!find(d, c.property_id)) throw err(400, "validation_error", `view property ${c.property_id}`); views.push(b); return { object: "view", id: uuid(seq++) }; }
+    if (P === "/v1/views" && m === "GET") return { object: "list", results: views.filter((v) => v.database_id === url.searchParams.get("database_id")).map((v) => ({ object: "view", id: v.id })), has_more: false, next_cursor: null };
+    if ((r = /^\/v1\/views\/([^/]+)$/.exec(P))) return views.find((v) => v.id === r[1]);
+    if (P === "/v1/views") { const d = ds.get(b.data_source_id); for (const c of b.configuration.properties) if (!find(d, c.property_id)) throw err(400, "validation_error", `view property ${c.property_id}`); const gb = b.configuration.group_by; if (gb && !Object.values(d.properties).some((p) => p.id === gb.property_id)) throw err(400, "validation_error", `Group-by property "${gb.property_id}" not found.`); const v = { ...b, id: uuid(seq++) }; views.push(v); return { object: "view", id: v.id }; }
     throw err(400, "invalid_request_url", P);
   };
   const lichess = (url, H) => {
