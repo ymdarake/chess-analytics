@@ -222,6 +222,16 @@ test("ミスクリックの印を付けた問題は、数と正解率から外�
   const n = w.writes(); r = await w.run(["sync"], key); assert.equal(w.writes(), n, r.out);
 });
 
+test("Lichessで解き直して結果が正解に変わっても、最初の結果と数字を残す", async () => {
+  const at = Date.parse("2027-01-19T12:00:00+09:00"), list = Array.from({ length: 5 }, (_, i) => ({ date: at + i * 6e4, win: i > 1, puzzle: { id: `redo${i}`, rating: 2000, themes: ["fork"] } }));
+  const w = await ready({ puzzles: list }), key = { LICHESS_TOKEN: "lichess-token" }, rows = (t) => w.mock.rows(t);
+  let r = await w.run(["sync"], key); assert.equal(r.code, 0, r.out); assert.match(r.out, /5問、正解3問（60%）/);
+  list[0].win = true; // 解き直して正解した
+  const n = w.writes(); r = await w.run(["sync"], key); assert.equal(r.code, 0, r.out); assert.match(r.out, /5問、正解3問（60%）/); assert.equal(w.writes(), n, r.out);
+  r = await w.run(["sync", "--all"], key); assert.match(r.out, /5問、正解3問（60%）/);
+  assert.equal(rows("パズルの履歴").filter((x) => x.結果 === "不正解").length, 2); assert.equal(rows("パズルのテーマ")[0].正解数, 3); assert.equal(rows("月の記録").find((x) => x.月キー === "2027-01")["正解率(%)"], 60);
+});
+
 test("何か月も動かさなくても、間のパズルと対局が抜けない", async () => {
   const at = (d) => Date.parse(`${d}T12:00:00+09:00`), one = (d) => ({ date: at(d), win: true, puzzle: { id: `p${d.slice(5).replace("-", "")}`, rating: 2000, themes: ["fork"] } });
   const list = [one("2027-01-19")], games = [], w = await ready({ puzzles: list, games }), key = { LICHESS_TOKEN: "lichess-token" };
