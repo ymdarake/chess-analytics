@@ -1,5 +1,5 @@
 // 表を作る。すでに同じ名前の表が親ページにあれば、それを使い、足りない列だけ足す。
-import { TABLES, ORDER, columnConfig } from "./schema.mjs";
+import { TABLES, ORDER, columnConfig, titleOf } from "./schema.mjs";
 
 export async function setup(notion, cfg, log) {
   if (!cfg.parentPage) throw new Error("config.jsonのparentPageに、表を置くページの番号を入れてください");
@@ -8,8 +8,9 @@ export async function setup(notion, cfg, log) {
   for (const table of ORDER) {
     const { columns, views } = TABLES[table];
     const conf = Object.fromEntries(Object.entries(columns).map(([n, c]) => [n, () => columnConfig(n === "教材" ? { ...c, names: cfg.materials ?? [] } : c, ids)]));
-    const found = here.filter((b) => b.child_database.title === table);
-    if (found.length > 1) throw new Error(`「${table}」という表が${found.length}つあります。使わないほうの名前を変えてください`);
+    // 名前を変える前に作った表(「週」など)も、そのまま使う
+    const names = [...new Set([titleOf(table), table])], found = here.filter((b) => names.includes(b.child_database.title));
+    if (found.length > 1) throw new Error(`${names.map((n) => `「${n}」`).join("か")}という表が${found.length}つあります。使わないほうの名前を変えてください`);
     let db;
     if (found.length) {
       db = await notion.call("GET", `/v1/databases/${found[0].id}`);
@@ -21,7 +22,7 @@ export async function setup(notion, cfg, log) {
       log(`${table}：今ある表を使います${missing.length ? `。足した列：${missing.join("、")}` : ""}`);
     } else {
       db = await notion.call("POST", "/v1/databases", {
-        parent: { type: "page_id", page_id: cfg.parentPage }, title: [{ type: "text", text: { content: table } }],
+        parent: { type: "page_id", page_id: cfg.parentPage }, title: [{ type: "text", text: { content: titleOf(table) } }],
         initial_data_source: { properties: Object.fromEntries(Object.entries(conf).map(([n, f]) => [n, f()])) },
       });
       ids[table] = db.data_sources[0].id;

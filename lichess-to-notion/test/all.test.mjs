@@ -9,7 +9,7 @@ import { deriveGame, winPercent } from "../lib/derive.mjs";
 import { coach } from "../lib/coach.mjs";
 import { mondayOf, jstDate, weekTitle, stormDate } from "../lib/time.mjs";
 import { ADVICE } from "../lib/coach.mjs";
-import { TABLES, ORDER } from "../lib/schema.mjs";
+import { TABLES, ORDER, titleOf } from "../lib/schema.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const sample = () => readFileSync(join(root, "test/sample-games.ndjson"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
@@ -37,8 +37,8 @@ const ready = async (o) => { const w = await world(o); const r = await w.run(["s
 
 test("setup: 表4つ、つながりの列名、ビューができ、2回目は増えない", async () => {
   const w = await ready();
-  assert.deepEqual([...w.mock.dbs.values()].map((d) => d.title), ORDER);
-  const week = [...w.mock.ds.values()].find((d) => d.title === "週").properties;
+  assert.deepEqual([...w.mock.dbs.values()].map((d) => d.title), ORDER.map(titleOf));
+  const week = [...w.mock.ds.values()].find((d) => d.title === "週の記録").properties;
   assert.ok(week.対局 && week.学習記録);
   assert.equal(w.mock.views.length, 8);
   const r = await w.run(["setup"]);
@@ -90,6 +90,35 @@ test("あとから解析が付くと数字と局面だけが更新され、本�
   const kept = w.mock.rows("局面").find((x) => x.id === mine.id); assert.equal(kept.分類, "読み違えた"); assert.equal(kept.教訓, "途中の受けを飛ばした");
 });
 
+test("setup: 前の名前「週」の表があれば、そのまま使う。両方あれば止まる", async () => {
+  const w = await ready(); const db = [...w.mock.dbs.values()].find((d) => d.title === "週の記録"); db.title = "週";
+  let r = await w.run(["setup"]); assert.equal(r.code, 0, r.out); assert.equal(w.mock.dbs.size, 4); assert.equal(db.title, "週");
+  w.mock.dbs.set("other", { ...db, id: "other", title: "週の記録" });
+  r = await w.run(["setup"]); assert.equal(r.code, 1); assert.match(r.out, /「週の記録」か「週」という表が2つ/);
+});
+
+test("週の表を消して、キーが空の行を手で並べた表に替えても、行は重複せず、消した週も入る", async () => {
+  const w = await ready(); await w.run(["sync"]);
+  const weeks = new Set(w.mock.rows("週の記録").map((x) => x.開始日キー)), old = [...w.mock.dbs.values()].find((d) => d.title === "週の記録"), oldDs = old.data_sources[0].id;
+  // 表ごと消えた状態: 対局と学習記録の「週」の列も、つながり先と一緒に消える
+  w.mock.dbs.delete(old.id); w.mock.ds.delete(oldDs);
+  for (const [id, p] of w.mock.pages) if (p.parent.data_source_id === oldDs) w.mock.pages.delete(id);
+  for (const d of w.mock.ds.values()) for (const p of Object.values(d.properties)) if (p.relation?.data_source_id === oldDs) delete d.properties[p.name];
+  let r = await w.run(["sync"]); assert.equal(r.code, 1); // 表の番号が古いうちは、書く前に止まる
+  r = await w.run(["setup"]); assert.equal(r.code, 0, r.out);
+  const now = [...w.mock.ds.values()].find((d) => d.title === "週の記録"), id = (n) => `bbbbbbb${n}-0000-4000-8000-000000000000`;
+  ["2027-01-04", "2027-01-11"].forEach((day, i) => {
+    w.mock.pages.set(id(i), { id: id(i), parent: { type: "data_source_id", data_source_id: now.id }, in_trash: false, vals: {} });
+    w.mock.set(id(i), { 週: { title: [{ type: "text", text: { content: `第${i + 1}週` } }] }, 開始日: { date: { start: day } }, 楽しさ: { number: 4 } });
+  });
+  r = await w.run(["sync"]); assert.equal(r.code, 0, r.out); assert.doesNotMatch(r.out, /触らない/);
+  const rows = w.mock.rows("週の記録"), first = rows.find((x) => x.id === id(0));
+  assert.deepEqual(new Set(rows.map((x) => x.開始日キー)), weeks); assert.equal(rows.length, weeks.size);
+  assert.equal(first.開始日キー, "2027-01-04"); assert.equal(first.楽しさ, 4); assert.ok(first.局数 > 0);
+  assert.ok(w.mock.rows("対局").every((g) => g.週.length === 1)); assert.equal(w.mock.rows("対局").length, 42);
+  const n = w.writes(); await w.run(["sync"]); assert.equal(w.writes(), n);
+});
+
 test("Notionで捨てた行は戻さない", async () => {
   const w = await ready(); await w.run(["sync"]);
   const row = w.mock.rows("対局")[0]; w.mock.pages.get(row.id).in_trash = true;
@@ -103,7 +132,7 @@ test("作成の応答だけ失敗しても重複しない。混雑(429)は待っ
   w.mock.fail.push({ on: "POST /v1/pages", before: w.mock.err(429, "rate_limited", "slow down"), headers: { "retry-after": "1" } });
   const r = await w.run(["sync"]); assert.equal(r.code, 0, r.out);
   assert.equal(w.mock.fail.length, 0); assert.equal(w.mock.rows("対局").length, 42);
-  assert.equal(new Set(w.mock.rows("週").map((x) => x.開始日キー)).size, w.mock.rows("週").length);
+  assert.equal(new Set(w.mock.rows("週の記録").map((x) => x.開始日キー)).size, w.mock.rows("週の記録").length);
 });
 
 test("途中で止まっても、次の回で続きから入る", async () => {
@@ -125,10 +154,10 @@ test("学習記録は日付から週へつながり、分が合計される。�
   w.mock.pages.set(id, { id, parent: { type: "data_source_id", data_source_id: d.id }, in_trash: false, vals: {} });
   w.mock.set(id, { 内容: { title: [{ type: "text", text: { content: "15章" } }] }, 日付: { date: { start: "2027-01-19" } }, 分: { number: 45 } });
   const r = await w.run(["sync"], { LICHESS_TOKEN: "lichess-token" }); assert.equal(r.code, 0, r.out);
-  const wk = w.mock.rows("週").find((x) => x.開始日キー === "2027-01-18");
+  const wk = w.mock.rows("週の記録").find((x) => x.開始日キー === "2027-01-18");
   assert.equal(wk.勉強の分, 45); assert.equal(wk.ラピッド, 1623); assert.equal(wk.偏差, 71); assert.equal(wk["Storm最高(週)"], 34); assert.equal(wk["パズル(週)"], "3問、正解1問。間違いが多いテーマ：quietMove 2");
   assert.deepEqual(w.mock.rows("学習記録")[0].週, [wk.id]);
-  const next = w.mock.rows("週").find((x) => x.開始日キー === "2027-01-25"); assert.match(next.課題の案, /^1\. /); assert.equal(next.今週の課題, "");
+  const next = w.mock.rows("週の記録").find((x) => x.開始日キー === "2027-01-25"); assert.match(next.課題の案, /^1\. /); assert.equal(next.今週の課題, "");
 });
 
 test("100件を超えても全部読んで重複しない", async () => {

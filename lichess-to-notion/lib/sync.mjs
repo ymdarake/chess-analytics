@@ -7,13 +7,13 @@ import { coach } from "./coach.mjs";
 import { jstDate, mondayOf, addDays, weekTitle } from "./time.mjs";
 
 export class Table {
-  constructor(notion, name, ds, state, dry) { Object.assign(this, { notion, name, ds, dry, made: 0, changed: 0, kept: 0, skipped: 0 }); this.cols = TABLES[name].columns; this.key = TABLES[name].key; this.state = state[name] ??= {}; }
+  constructor(notion, name, ds, state, dry) { Object.assign(this, { notion, name, ds, dry, made: 0, changed: 0, kept: 0, skipped: 0 }); this.cols = TABLES[name].columns; this.key = TABLES[name].key; this.keyFrom = TABLES[name].keyFrom; this.state = state[name] ??= {}; }
   async load() {
     this.rows = await this.notion.rows(this.ds, Object.keys(this.cols));
     this.byKey = new Map(); this.doubles = [];
     if (!this.key) return;
     for (const r of this.rows) {
-      const k = r[this.key]; if (!k) continue;
+      const k = r[this.key] || r[this.keyFrom]; if (!k) continue;
       if (this.byKey.has(k)) this.doubles.push(k); else { this.byKey.set(k, r); this.state[k] = r.id; }
     }
   }

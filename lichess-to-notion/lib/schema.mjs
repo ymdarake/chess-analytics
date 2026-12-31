@@ -1,5 +1,6 @@
 // 4つの表の定義。by: "auto" は取り込みが書く列、"me" は本人が書く列。
 // 取り込みは "me" の列に決して書かない。
+// title はNotionでの表の名前。無ければ項目名と同じ。
 const sel = (...names) => ({ type: "select", names });
 const t = (type, by = "auto") => ({ type, by });
 const s = (by, ...names) => ({ ...sel(...names), by });
@@ -7,7 +8,8 @@ export const CLASSES = ["気づかなかった", "見えたのにやめた", "�
 
 export const TABLES = {
   週: {
-    key: "開始日キー",
+    title: "週の記録",
+    key: "開始日キー", keyFrom: "開始日", // キーが空の行は、開始日で見つける(先に手で作った行を二重にしない)
     columns: {
       週: t("title"), 開始日キー: t("rich_text"), 開始日: t("date"),
       今週の課題: t("rich_text", "me"), 課題の結果: s("me", "できた", "途中", "できなかった"), 楽しさ: t("number", "me"), ふりかえり: t("rich_text", "me"),
@@ -64,6 +66,7 @@ export const TABLES = {
   },
 };
 export const ORDER = ["週", "対局", "局面", "学習記録"];
+export const titleOf = (table) => TABLES[table].title ?? table;
 
 export function columnConfig(col, ids) {
   if (col.type === "select") return { select: { options: col.names.map((name) => ({ name })) } };

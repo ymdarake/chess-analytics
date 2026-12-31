@@ -104,7 +104,10 @@ async function main() {
   catch { throw new Error(`別の取り込みが動いています。動いていなければ ${lock} を消してください`); }
   try {
     if (cmd === "setup") {
-      state.ids = await setup(notion, cfg, log); save(statePath, JSON.stringify(state, null, 1));
+      const before = state.ids; state.ids = await setup(notion, cfg, log);
+      // 表が別のものに替わったら、前の表の行の記録は捨てる。残すと「本人が捨てた行」と見なし、新しい表に書かない
+      for (const t of Object.keys(before)) if (before[t] !== state.ids[t]) delete state.pages[t];
+      save(statePath, JSON.stringify(state, null, 1));
       log("できました。次は node chess.mjs sync --dry-run"); return;
     }
     const dry = cmd === "week" || Boolean(o["dry-run"]);
