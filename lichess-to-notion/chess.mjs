@@ -54,7 +54,8 @@ async function loadLive(cfg, state = {}) {
   const history = await fetchHistory(cfg.lichess, token).catch(miss("点の履歴"));
   // 初めて(または--all)は登録した日から全部。2回目からは、前に動かした日の前の月から。30日前のほうが古ければ、そこから
   const today = jstDate(now), d30 = addDays(today, -29), first = typeof state.history === "string" && !o.all ? prevMonth(monthOf([state.history, today].sort()[0])) : null;
-  const from = first === null ? null : dayMs([addDays(today, -DAYS), `${first}-01`].sort()[0]);
+  // まだ解き直していない古い問題があれば、その日から。解き直しても、Lichessの日付は最初に解いた日のまま
+  const from = first === null ? null : dayMs([addDays(today, -DAYS), `${first}-01`, state.open ?? today].sort()[0]);
   const puz = token ? await fetchPuzzles(from, token).catch(miss("パズルの履歴")) : null;
   const dash = puz ? await fetchPuzzleDashboard(DAYS, token).catch(miss("解き直しの数")) : null;
   // 読んだ範囲より前の週は、数が欠けるので書かない
@@ -137,6 +138,7 @@ async function main() {
       // 表が別のものに替わったら、前の表の行の記録は捨てる。残すと「本人が捨てた行」と見なし、新しい表に書かない
       for (const t of ORDER) if (before[t] !== state.ids[t]) delete state.pages[t];
       if (["月の記録", "テーマの推移", "パズルの履歴"].some((t) => before[t] !== state.ids[t])) delete state.history;
+      if (before.パズルの履歴 !== state.ids.パズルの履歴) { delete state.pages.解き直し; delete state.open; }
       save(statePath, JSON.stringify(state, null, 1));
     };
     if (cmd === "setup") {
@@ -151,8 +153,10 @@ async function main() {
       const r = await sync({ notion, cfg, ids: state.ids, state: state.pages, lichess: { games, live, ...live }, dry, now, log });
       if (!dry && live.months && r.T.月の記録 && r.T.テーマの推移 && r.T.パズルの履歴) state.history = jstDate(now); // ここまでのパズルは書き終えた
       if (!dry && !o.file) state.last = jstDate(now);
+      if (!dry && r.open !== undefined) state.open = r.open;
       if (cmd === "sync") {
         for (const [t, x] of Object.entries(r.T)) if (x.key) log(`${t}：${dry ? "作る予定" : "作った"} ${x.made}、${dry ? "直す予定" : "直した"} ${x.changed}${x.skipped ? `、捨てた行なので触らない ${x.skipped}` : ""}`);
+        if (r.redo) log(`解き直し済み：Lichessで解き直して正解した${r.redo}問に、印を${dry ? "付ける予定" : "付けた"}`);
         for (const [why, n] of Object.entries(r.skip)) log(`対象外 ${n}局：${why}`);
       }
       printWeek(r.thisWeek, cfg, r.report, r.live(r.thisWeek));

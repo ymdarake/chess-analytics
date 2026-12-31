@@ -228,9 +228,24 @@ test("Lichessで解き直して結果が正解に変わっても、最初の結�
   const w = await ready({ puzzles: list }), key = { LICHESS_TOKEN: "lichess-token" }, rows = (t) => w.mock.rows(t);
   let r = await w.run(["sync"], key); assert.equal(r.code, 0, r.out); assert.match(r.out, /5問、正解3問（60%）/);
   list[0].win = true; // 解き直して正解した
-  const n = w.writes(); r = await w.run(["sync"], key); assert.equal(r.code, 0, r.out); assert.match(r.out, /5問、正解3問（60%）/); assert.equal(w.writes(), n, r.out);
+  let n = w.writes(); r = await w.run(["sync"], key); assert.equal(r.code, 0, r.out); assert.match(r.out, /5問、正解3問（60%）/); assert.equal(w.writes(), n + 1, r.out); // 書くのは「解き直し済み」の印だけ
+  n = w.writes(); r = await w.run(["sync"], key); assert.equal(w.writes(), n, r.out);
   r = await w.run(["sync", "--all"], key); assert.match(r.out, /5問、正解3問（60%）/);
   assert.equal(rows("パズルの履歴").filter((x) => x.結果 === "不正解").length, 2); assert.equal(rows("パズルのテーマ")[0].正解数, 3); assert.equal(rows("月の記録").find((x) => x.月キー === "2027-01")["正解率(%)"], 60);
+});
+
+test("Lichessで解き直して正解すると「解き直し済み」が付く。手で外した印とミスクリックには触らない", async () => {
+  const at = Date.parse("2027-01-19T12:00:00+09:00"), list = Array.from({ length: 4 }, (_, i) => ({ date: at + i * 6e4, win: i === 3, puzzle: { id: `tick${i}`, rating: 2000, themes: ["fork"] } }));
+  const w = await ready({ puzzles: list }), key = { LICHESS_TOKEN: "lichess-token" }, row = (i) => w.mock.rows("パズルの履歴").find((x) => x.キー.startsWith(`tick${i}@`)), tick = (i, on) => w.mock.set(row(i).id, { 解き直し済み: { checkbox: on } });
+  let r = await w.run(["sync"], key); assert.equal(r.code, 0, r.out); assert.doesNotMatch(r.out, /解き直し済み：/); assert.ok([0, 1, 2, 3].every((i) => !row(i).解き直し済み));
+  w.mock.set(row(1).id, { ミスクリック: { checkbox: true } }); list[0].win = list[1].win = true;
+  const n = w.writes(); r = await w.run(["sync", "--dry-run"], key); assert.match(r.out, /解き直して正解した1問に、印を付ける予定/); assert.equal(w.writes(), n);
+  r = await w.run(["sync"], key); assert.match(r.out, /解き直して正解した1問に、印を付けた/); assert.deepEqual([0, 1, 2, 3].map((i) => Boolean(row(i).解き直し済み)), [true, false, false, false]); assert.equal(row(0).結果, "不正解");
+  tick(0, false); r = await w.run(["sync"], key); assert.ok(!row(0).解き直し済み, r.out); // 本人が外した
+  list[0].win = false; await w.run(["sync"], key); list[0].win = true; r = await w.run(["sync"], key); assert.ok(row(0).解き直し済み, r.out); // もう一度間違え、また正解した
+  // 何か月もあとに、古い問題を解き直した
+  r = await w.run(["sync"], key, "2027-06-10T21:00:00+09:00"); assert.equal(r.code, 0, r.out); assert.ok(!row(2).解き直し済み);
+  list[2].win = true; r = await w.run(["sync"], key, "2027-07-10T21:00:00+09:00"); assert.equal(r.code, 0, r.out); assert.ok(row(2).解き直し済み, r.out); assert.equal(w.mock.rows("月の記録").find((x) => x.月キー === "2027-01").解いた数, 3);
 });
 
 /** Lichessのパズルダッシュボードと同じ数え方。fは解き直して正解した問題のid */

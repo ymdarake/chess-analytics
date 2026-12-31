@@ -121,10 +121,22 @@ export async function sync({ notion, cfg, ids, state, lichess, dry, now, log }) 
   }
   // 印を付けて5問を切ったテーマも、前に書いた行があれば直す
   if (T.テーマの推移 && byM) for (const row of trendRows(byM, 1)) if (row.解いた数 >= 5 || T.テーマの推移.byKey.has(row.キー)) await T.テーマの推移.upsert(row);
+  let redo = 0, open;
   if (T.パズルの履歴 && lichess.puzzles) {
     const H = T.パズルの履歴, fresh = lichess.puzzles.filter((x) => x.puzzle?.id && !H.byKey.has(puzzleKey(x))).length;
     if (fresh > 50 && !dry) log(`パズルの履歴を${fresh}問書きます。終わるまで数分かかります`);
-    for (const x of lichess.puzzles) if (x.puzzle?.id) await H.upsert(historyRow(x));
+    // Lichessで解き直して正解した問題に、一度だけ「解き直し済み」を付ける。本人が外した印は付け直さない
+    const ticked = (state.解き直し ??= {});
+    for (const x of lichess.puzzles) {
+      if (!x.puzzle?.id) continue;
+      const row = await H.upsert(historyRow(x)), k = puzzleKey(x);
+      if (!row || x.win || row.ミスクリック) continue;
+      if (!x.last) { delete ticked[k]; continue; }
+      if (!ticked[k] && !row.解き直し済み) { await H.patch(row, { 解き直し済み: true }); redo++; }
+      ticked[k] = true;
+    }
+    // まだ解き直していない、いちばん古い問題の日。次回はここから読まないと、解き直しに気づけない
+    open = H.rows.filter((r) => r.結果 === "不正解" && !r.解き直し済み && !r.ミスクリック && r.解いた日).map((r) => r.解いた日.slice(0, 10)).sort()[0] ?? null;
   }
-  return { T, skip, report, live: lichess.live, thisWeek, row: T.週.byKey.get(thisWeek) };
+  return { T, skip, redo, open, report, live: lichess.live, thisWeek, row: T.週.byKey.get(thisWeek) };
 }
