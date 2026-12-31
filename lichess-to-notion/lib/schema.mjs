@@ -1,4 +1,4 @@
-// 4つの表の定義。by: "auto" は取り込みが書く列、"me" は本人が書く列。
+// 5つの表の定義。by: "auto" は取り込みが書く列、"me" は本人が書く列。
 // 取り込みは "me" の列に決して書かない。
 // title はNotionでの表の名前。無ければ項目名と同じ。
 const sel = (...names) => ({ type: "select", names });
@@ -64,8 +64,17 @@ export const TABLES = {
       { name: "解き直し", type: "table", show: ["解き直す日", "範囲", "結果"], filter: { and: [{ property: "解き直す日", date: { is_not_empty: true } }, { property: "結果", select: { does_not_equal: "できた" } }] }, sorts: [["解き直す日", "ascending"]] },
     ],
   },
+  パズルのテーマ: {
+    key: "キー", optional: true, // あとから足した表。まだ無くても、ほかの表の取り込みは止めない
+    columns: {
+      テーマ: t("title"), 棒: t("rich_text"), "正解率(%)": t("number"), 解いた数: t("number"), 正解数: t("number"), 種類: s("auto", "場面", "テーマ"), キー: t("rich_text"),
+    },
+    views: [
+      { name: "正解率が低い順", type: "table", show: ["棒", "解いた数", "正解数", "種類"], filter: { property: "解いた数", number: { greater_than_or_equal_to: 5 } }, sorts: [["正解率(%)", "ascending"]] },
+    ],
+  },
 };
-export const ORDER = ["週", "対局", "局面", "学習記録"];
+export const ORDER = ["週", "対局", "局面", "学習記録", "パズルのテーマ"];
 export const titleOf = (table) => TABLES[table].title ?? table;
 
 export function columnConfig(col, ids) {

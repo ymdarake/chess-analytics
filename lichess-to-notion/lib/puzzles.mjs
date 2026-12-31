@@ -1,4 +1,4 @@
-// 1週間に解いたパズルの履歴を、「パズル(週)」に入れる文にする。通信はしない。
+// 解いたパズルの履歴を、「パズル(週)」の文と、「パズルのテーマ」の行にする。通信はしない。
 const PHASES = { opening: "序盤", middlegame: "中盤", endgame: "終盤" };
 // 形や狙いではない札。手数、形勢、問題の出どころなので、苦手を見る一覧からは外す
 const NOT_SKILL = new Set(["oneMove", "short", "long", "veryLong", "crushing", "advantage", "equality", "master", "masterVsMaster", "superGM", "mix", "healthyMix", "playerGames"]);
@@ -13,14 +13,26 @@ const NAMES = {
 const pct = (win, n) => `${Math.round((win / n) * 100)}%`;
 const show = ([name, { n, win }]) => `${name} ${pct(win, n)}（${n}問中${win}問）`;
 
-/** min問以上解いたテーマだけを、正解率の低い順に最大top個出す。1問に札が複数付くので、合計は問題数と合わない */
-export function puzzleText(list, { min = 5, top = 5 } = {}) {
-  if (!list.length) return "0問";
+/** 札ごとの、解いた数と正解数 */
+function tally(list) {
   const by = new Map();
   for (const x of list) for (const t of new Set(x.puzzle?.themes ?? [])) {
     const s = by.get(t) ?? { n: 0, win: 0 }; s.n++; if (x.win) s.win++; by.set(t, s);
   }
-  const win = list.filter((x) => x.win).length;
+  return by;
+}
+
+export function bar(win, n) { const k = Math.round((win / n) * 10); return `${"█".repeat(k)}${"░".repeat(10 - k)} ${pct(win, n)}`; }
+
+/** 「パズルのテーマ」の行。1テーマ1行で、場面も入れる */
+export const themeRows = (list) => [...tally(list)].filter(([t]) => !NOT_SKILL.has(t)).map(([t, { n, win }]) => ({
+  テーマ: PHASES[t] ?? NAMES[t] ?? t, 棒: bar(win, n), "正解率(%)": Math.round((win / n) * 100), 解いた数: n, 正解数: win, 種類: PHASES[t] ? "場面" : "テーマ", キー: t,
+}));
+
+/** min問以上解いたテーマだけを、正解率の低い順に最大top個出す。1問に札が複数付くので、合計は問題数と合わない */
+export function puzzleText(list, { min = 5, top = 5 } = {}) {
+  if (!list.length) return "0問";
+  const by = tally(list), win = list.filter((x) => x.win).length;
   const lines = [`${list.length}問、正解${win}問（${pct(win, list.length)}）`];
   const phases = Object.entries(PHASES).filter(([t]) => by.has(t)).map(([t, name]) => show([name, by.get(t)]));
   if (phases.length) lines.push(`場面：${phases.join("、")}`);

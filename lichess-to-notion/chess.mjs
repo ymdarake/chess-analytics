@@ -9,13 +9,14 @@ import { fetchGames, fetchUser, fetchStorm, fetchPuzzles } from "./lib/lichess.m
 import { deriveGame } from "./lib/derive.mjs";
 import { setup } from "./lib/setup.mjs";
 import { sync } from "./lib/sync.mjs";
+import { ORDER } from "./lib/schema.mjs";
 import { coach } from "./lib/coach.mjs";
-import { puzzleText } from "./lib/puzzles.mjs";
+import { puzzleText, themeRows } from "./lib/puzzles.mjs";
 import { dayMs, jstDate, addDays, weekTitle, mondayOf, stormDate } from "./lib/time.mjs";
 
 const HELP = `使い方: node chess.mjs <命令> [--dry-run] [--all] [--file 対局.ndjson] [--config 設定.json]
   preview  Lichessから読んで画面に出すだけ。Notionの鍵は要らない
-  setup    Notionに表を4つ作る(今ある表は使い回す)
+  setup    Notionに表を5つ作る(今ある表は使い回す)
   sync     取り込んで、週の数字と来週の課題の案を書く
   week     今週の数字、判定、来週の課題の案を画面に出す(書き込まない)
   --dry-run  syncで、書かずに件数だけ出す
@@ -46,16 +47,18 @@ async function loadLive(cfg) {
   if (o.file) return () => ({});
   const token = secret("LICHESS_TOKEN", "chess-lichess"), miss = (n) => (e) => { log(`注意：${n}を取れませんでした（${e.message}）`); return null; };
   const user = await fetchUser(cfg.lichess).catch(miss("レート")), storm = await fetchStorm(cfg.lichess).catch(miss("Storm"));
-  const puz = token ? await fetchPuzzles(dayMs(mondayOf(jstDate(now))), token).catch(miss("パズルの履歴")) : null;
-  return (key) => {
+  const from = dayMs(addDays(jstDate(now), -29)); // 今日を入れて30日。今週の月曜は必ずこの中に入る
+  const puz = token ? await fetchPuzzles(from, token).catch(miss("パズルの履歴")) : null;
+  const live = (key) => {
     const out = {}, r = user?.perfs?.rapid, p = user?.perfs?.puzzle;
     if (r?.games) Object.assign(out, { ラピッド: r.rating, 偏差: r.rd });
     if (p?.games) Object.assign(out, { パズル点: p.rating, パズル累計: p.games });
     const days = (storm?.days ?? []).filter((d) => { const s = stormDate(d._id, now); return s >= key && s <= addDays(key, 6); });
     if (days.length) out["Storm最高(週)"] = Math.max(...days.map((d) => d.score));
-    if (puz) out["パズル(週)"] = puzzleText(puz);
+    if (puz) out["パズル(週)"] = puzzleText(puz.filter((x) => { const d = jstDate(x.date); return d >= key && d <= addDays(key, 6); }));
     return out;
   };
+  return Object.assign(live, { themes: puz && themeRows(puz) });
 }
 
 function needNotion() {
@@ -101,17 +104,22 @@ async function main() {
   try { writeFileSync(lock, String(process.pid), { flag: "wx" }); }
   catch { throw new Error(`別の取り込みが動いています。動いていなければ ${lock} を消してください`); }
   try {
-    if (cmd === "setup") {
+    const prepare = async () => {
       const before = state.ids; state.ids = await setup(notion, cfg, log);
       // 表が別のものに替わったら、前の表の行の記録は捨てる。残すと「本人が捨てた行」と見なし、新しい表に書かない
-      for (const t of Object.keys(before)) if (before[t] !== state.ids[t]) delete state.pages[t];
+      for (const t of ORDER) if (before[t] !== state.ids[t]) delete state.pages[t];
       save(statePath, JSON.stringify(state, null, 1));
+    };
+    if (cmd === "setup") {
+      await prepare();
       log("できました。次は node chess.mjs sync --dry-run"); return;
     }
     const dry = cmd === "week" || Boolean(o["dry-run"]);
+    // 更新で表が増えたときは、setupを打ち直さなくても足す
+    if (!dry && ORDER.some((t) => state.ids[t]) && ORDER.some((t) => !state.ids[t])) await prepare();
     const live = await loadLive(cfg), games = await loadGames(cfg);
     try {
-      const r = await sync({ notion, cfg, ids: state.ids, state: state.pages, lichess: { games, live }, dry, now, log });
+      const r = await sync({ notion, cfg, ids: state.ids, state: state.pages, lichess: { games, live, themes: live.themes }, dry, now, log });
       if (cmd === "sync") {
         for (const [t, x] of Object.entries(r.T)) if (x.key) log(`${t}：${dry ? "作る予定" : "作った"} ${x.made}、${dry ? "直す予定" : "直した"} ${x.changed}${x.skipped ? `、捨てた行なので触らない ${x.skipped}` : ""}`);
         for (const [why, n] of Object.entries(r.skip)) log(`対象外 ${n}局：${why}`);

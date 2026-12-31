@@ -9,7 +9,7 @@ import { deriveGame, winPercent } from "../lib/derive.mjs";
 import { coach } from "../lib/coach.mjs";
 import { mondayOf, jstDate, weekTitle, stormDate } from "../lib/time.mjs";
 import { ADVICE } from "../lib/coach.mjs";
-import { puzzleText } from "../lib/puzzles.mjs";
+import { puzzleText, bar } from "../lib/puzzles.mjs";
 import { TABLES, ORDER, titleOf } from "../lib/schema.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
@@ -17,7 +17,7 @@ const sample = () => readFileSync(join(root, "test/sample-games.ndjson"), "utf8"
 const base = { ...JSON.parse(readFileSync(join(root, "config.example.json"), "utf8")), lichess: "sample-me" };
 const user = { perfs: { rapid: { games: 40, rating: 1623, rd: 71, prog: 5 }, puzzle: { games: 160, rating: 2405, rd: 80, prog: 0 } } };
 const storm = { high: { allTime: 37 }, days: [{ _id: "2027/1/20", score: 34, runs: 2 }, { _id: "2027/1/12", score: 39, runs: 1 }] };
-const puzzles = [{ date: 1, win: true, puzzle: { themes: ["fork"] } }, { date: 2, win: false, puzzle: { themes: ["quietMove"] } }, { date: 3, win: false, puzzle: { themes: ["quietMove", "endgame"] } }];
+const puzzles = [{ date: Date.parse("2027-01-19T12:00:00+09:00"), win: true, puzzle: { themes: ["fork"] } }, { date: Date.parse("2027-01-20T12:00:00+09:00"), win: false, puzzle: { themes: ["quietMove"] } }, { date: Date.parse("2027-01-21T12:00:00+09:00"), win: false, puzzle: { themes: ["quietMove", "endgame"] } }];
 const NOW = "2027-01-24T21:00:00+09:00", upTo = (iso) => sample().filter((g) => g.createdAt <= Date.parse(iso));
 
 const open = [];
@@ -36,21 +36,21 @@ async function world(opts = {}) {
 }
 const ready = async (o) => { const w = await world(o); const r = await w.run(["setup"]); assert.equal(r.code, 0, r.out); return w; };
 
-test("setup: 表4つ、つながりの列名、ビューができ、2回目は増えない", async () => {
+test("setup: 表5つ、つながりの列名、ビューができ、2回目は増えない", async () => {
   const w = await ready();
   assert.deepEqual([...w.mock.dbs.values()].map((d) => d.title), ORDER.map(titleOf));
   const week = [...w.mock.ds.values()].find((d) => d.title === "週の記録").properties;
   assert.ok(week.対局 && week.学習記録);
-  assert.equal(w.mock.views.length, 8);
+  assert.equal(w.mock.views.length, 9);
   const r = await w.run(["setup"]);
-  assert.equal(r.code, 0, r.out); assert.match(r.out, /今ある表を使います/); assert.equal(w.mock.dbs.size, 4); assert.equal(w.mock.views.length, 8);
+  assert.equal(r.code, 0, r.out); assert.match(r.out, /今ある表を使います/); assert.equal(w.mock.dbs.size, 5); assert.equal(w.mock.views.length, 9);
 });
 
 test("setup: ビューが1つ欠けていたら、もう一度動かすとそれだけ足す", async () => {
   const w = await ready();
   w.mock.views.splice(w.mock.views.findIndex((v) => v.name === "分類ごと"), 1);
   const r = await w.run(["setup"]); assert.equal(r.code, 0, r.out);
-  assert.match(r.out, /足りないビュー「分類ごと」を足しました/); assert.equal(w.mock.views.length, 8); assert.equal(w.mock.dbs.size, 4);
+  assert.match(r.out, /足りないビュー「分類ごと」を足しました/); assert.equal(w.mock.views.length, 9); assert.equal(w.mock.dbs.size, 5);
 });
 
 test("dry-runは何も書かない。syncを2回動かしても行は増えず、2回目は書き込み0件", async () => {
@@ -72,7 +72,7 @@ test("手元の記録(state.json)を消しても、行は重複しない", async
   const w = await ready(); await w.run(["sync"]);
   rmSync(join(w.dir, "data/state.json")); await w.run(["setup"]);
   const r = await w.run(["sync"]); assert.equal(r.code, 0, r.out);
-  assert.equal(w.mock.rows("対局").length, 42); assert.equal(w.mock.dbs.size, 4);
+  assert.equal(w.mock.rows("対局").length, 42); assert.equal(w.mock.dbs.size, 5);
 });
 
 test("あとから解析が付くと数字と局面だけが更新され、本人の列は残る", async () => {
@@ -93,7 +93,7 @@ test("あとから解析が付くと数字と局面だけが更新され、本�
 
 test("setup: 前の名前「週」の表があれば、そのまま使う。両方あれば止まる", async () => {
   const w = await ready(); const db = [...w.mock.dbs.values()].find((d) => d.title === "週の記録"); db.title = "週";
-  let r = await w.run(["setup"]); assert.equal(r.code, 0, r.out); assert.equal(w.mock.dbs.size, 4); assert.equal(db.title, "週");
+  let r = await w.run(["setup"]); assert.equal(r.code, 0, r.out); assert.equal(w.mock.dbs.size, 5); assert.equal(db.title, "週");
   w.mock.dbs.set("other", { ...db, id: "other", title: "週の記録" });
   r = await w.run(["setup"]); assert.equal(r.code, 1); assert.match(r.out, /「週の記録」か「週」という表が2つ/);
 });
@@ -166,6 +166,31 @@ test("パズルはテーマごとに解いた数と正解率を出し、少な�
   const list = [...many(6, p(true, "endgame", "fork", "crushing")), ...many(4, p(false, "endgame", "fork", "crushing")), ...many(1, p(true, "middlegame", "quietMove", "long")), ...many(4, p(false, "middlegame", "quietMove", "long")), ...many(4, p(false, "pin")), ...many(5, p(true, "mateIn2")), ...many(5, p(false, "someNewTheme"))];
   assert.equal(puzzleText(list), "29問、正解12問（41%）\n場面：中盤 20%（5問中1問）、終盤 60%（10問中6問）\n正解率が低いテーマ（5問以上）：someNewTheme 0%（5問中0問）、静かな手 20%（5問中1問）、フォーク 60%（10問中6問）");
   assert.equal(puzzleText([]), "0問"); assert.equal(puzzleText([{ win: true }]), "1問、正解1問（100%）");
+});
+
+test("パズルのテーマの表：30日ぶんを1テーマ1行で書き、週の文は今週だけ。解かなくなったテーマは0に戻す", async () => {
+  const at = (d) => Date.parse(`${d}T12:00:00+09:00`), list = [...puzzles, { date: at("2027-01-10"), win: true, puzzle: { themes: ["quietMove", "crushing", "endgame"] } }];
+  const w = await ready({ puzzles: list }), key = { LICHESS_TOKEN: "lichess-token" };
+  let r = await w.run(["sync"], key); assert.equal(r.code, 0, r.out);
+  const row = (k) => w.mock.rows("パズルのテーマ").find((x) => x.キー === k), q = row("quietMove");
+  assert.deepEqual([q.テーマ, q.棒, q["正解率(%)"], q.解いた数, q.正解数, q.種類], ["静かな手", "███░░░░░░░ 33%", 33, 3, 1, "テーマ"]);
+  assert.equal(row("endgame").種類, "場面"); assert.equal(row("crushing"), undefined);
+  assert.match(w.mock.rows("週の記録").find((x) => x.開始日キー === "2027-01-18")["パズル(週)"], /^3問、正解1問/);
+  const n = w.writes(); r = await w.run(["sync"], key); assert.equal(w.writes(), n, r.out);
+  list.splice(0, list.length, puzzles[0]); r = await w.run(["sync"], key); assert.equal(r.code, 0, r.out);
+  assert.equal(row("quietMove").解いた数, 0); assert.equal(row("quietMove").棒, ""); assert.equal(row("fork").解いた数, 1);
+  r = await w.run(["sync"]); assert.equal(r.code, 0, r.out); assert.equal(row("fork").解いた数, 1); // 鍵が無い日は触らない
+  assert.equal(bar(0, 5), "░░░░░░░░░░ 0%"); assert.equal(bar(5, 5), "██████████ 100%");
+});
+
+test("前の版から更新しても、syncだけで新しい表が足される。Notionで先に作った表は使い回す", async () => {
+  const w = await ready(), p = join(w.dir, "data/state.json"), key = { LICHESS_TOKEN: "lichess-token" };
+  const old = () => { const s = JSON.parse(readFileSync(p, "utf8")); delete s.ids.パズルのテーマ; writeFileSync(p, JSON.stringify(s)); };
+  old(); let r = await w.run(["sync", "--dry-run"], key); assert.equal(r.code, 0, r.out); assert.doesNotMatch(r.out, /パズルのテーマ：/);
+  r = await w.run(["sync"], key); assert.equal(r.code, 0, r.out); assert.match(r.out, /パズルのテーマ：今ある表を使います/); assert.equal(w.mock.dbs.size, 5); assert.equal(w.mock.rows("パズルのテーマ").length, 3);
+  for (const [k, d] of w.mock.dbs) if (d.title === "パズルのテーマ") w.mock.dbs.delete(k);
+  for (const [k, d] of w.mock.ds) if (d.title === "パズルのテーマ") w.mock.ds.delete(k);
+  old(); r = await w.run(["sync"], key); assert.equal(r.code, 0, r.out); assert.match(r.out, /パズルのテーマ：作りました/); assert.equal(w.mock.rows("パズルのテーマ").length, 3);
 });
 
 test("100件を超えても全部読んで重複しない", async () => {

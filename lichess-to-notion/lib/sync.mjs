@@ -53,13 +53,14 @@ export class Table {
 }
 
 export async function sync({ notion, cfg, ids, state, lichess, dry, now, log }) {
-  for (const t of ORDER) {
+  const use = ORDER.filter((t) => ids?.[t] || !TABLES[t].optional);
+  for (const t of use) {
     if (!ids?.[t]) throw new Error("表の番号がありません。先に node chess.mjs setup を動かしてください");
     checkTypes(t, (await notion.dataSource(ids[t])).properties);
   }
-  const T = Object.fromEntries(ORDER.map((t) => [t, new Table(notion, t, ids[t], state, dry)]));
-  for (const t of ORDER) await T[t].load();
-  for (const t of ORDER) if (T[t].doubles.length) log(`注意：「${t}」に同じキーの行が2つ以上あります：${T[t].doubles.slice(0, 5).join("、")}。先に見つかった行だけを直します`);
+  const T = Object.fromEntries(use.map((t) => [t, new Table(notion, t, ids[t], state, dry)]));
+  for (const t of use) await T[t].load();
+  for (const t of use) if (T[t].doubles.length) log(`注意：「${t}」に同じキーの行が2つ以上あります：${T[t].doubles.slice(0, 5).join("、")}。先に見つかった行だけを直します`);
 
   const week = (monday) => T.週.upsert({ 週: weekTitle(monday, cfg.planStart), 開始日キー: monday, 開始日: monday });
   const weeks = new Map(), weekId = async (m) => { if (!weeks.has(m)) weeks.set(m, await week(m)); return weeks.get(m)?.id; };
@@ -74,6 +75,14 @@ export async function sync({ notion, cfg, ids, state, lichess, dry, now, log }) 
   }
   // 手で書いた学習記録を、日付から週へつなぐ
   for (const r of T.学習記録.rows) if (r.日付) await T.学習記録.patch(r, { 週: link(await weekId(mondayOf(r.日付.slice(0, 10)))) });
+
+  // 直近30日のパズル。解いていないテーマの行は消さず、数を0に戻す
+  const P = T.パズルのテーマ;
+  if (P && lichess.themes) {
+    const seen = new Set();
+    for (const row of lichess.themes) { seen.add(row.キー); await P.upsert(row); }
+    for (const r of [...P.rows]) if (r.キー && !seen.has(r.キー)) await P.patch(r, { 棒: "", "正解率(%)": null, 解いた数: 0, 正解数: 0 });
+  }
 
   const data = { games: T.対局.rows, positions: T.局面.rows, studies: T.学習記録.rows };
   const thisWeek = mondayOf(jstDate(now));
