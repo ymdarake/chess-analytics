@@ -11,6 +11,7 @@ import { mondayOf, jstDate, weekTitle, stormDate } from "../lib/time.mjs";
 import { ADVICE } from "../lib/coach.mjs";
 import { score, scoreBar, monthEnds, prevMonth } from "../lib/months.mjs";
 import { puzzleText, bar, boardImage } from "../lib/puzzles.mjs";
+import { redone } from "../lib/redo.mjs";
 import { TABLES, ORDER, titleOf } from "../lib/schema.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
@@ -230,6 +231,38 @@ test("Lichessで解き直して結果が正解に変わっても、最初の結�
   const n = w.writes(); r = await w.run(["sync"], key); assert.equal(r.code, 0, r.out); assert.match(r.out, /5問、正解3問（60%）/); assert.equal(w.writes(), n, r.out);
   r = await w.run(["sync", "--all"], key); assert.match(r.out, /5問、正解3問（60%）/);
   assert.equal(rows("パズルの履歴").filter((x) => x.結果 === "不正解").length, 2); assert.equal(rows("パズルのテーマ")[0].正解数, 3); assert.equal(rows("月の記録").find((x) => x.月キー === "2027-01")["正解率(%)"], 60);
+});
+
+/** Lichessのパズルダッシュボードと同じ数え方。fは解き直して正解した問題のid */
+const dashOf = (list, f) => {
+  const sum = (a) => ({ nb: a.length, firstWins: a.filter((x) => x.win && !f.includes(x.puzzle.id)).length, replayWins: a.filter((x) => f.includes(x.puzzle.id)).length, puzzleRatingAvg: 2000, performance: 2000 });
+  return { days: 30, global: sum(list), themes: Object.fromEntries([...new Set(list.flatMap((x) => x.puzzle.themes))].filter((t) => t !== "short").map((t) => [t, { theme: t, results: sum(list.filter((x) => x.puzzle.themes.includes(t))) }])) };
+};
+
+test("取り込む前に解き直した問題を、画面に候補として出す。結果は書き換えない", async () => {
+  const at = Date.parse("2027-01-19T12:00:00+09:00"), T = [["fork", "endgame", "short"], ["fork", "middlegame"], ["pin", "endgame"], ["pin", "middlegame"], ["fork", "endgame"]];
+  const list = T.map((themes, i) => ({ date: at + i * 6e4, win: i !== 4, puzzle: { id: `sus${i}`, rating: 2000 + i, themes } })), dashboard = dashOf(list, ["sus2"]);
+  const w = await ready({ puzzles: list, dashboard }), key = { LICHESS_TOKEN: "lichess-token" }, rows = () => w.mock.rows("パズルの履歴");
+  let r = await w.run(["sync"], key); assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /かもしれない問題が1問あります。次の問題です\n- 2027-01-19 12:02  難しさ2002  https:\/\/lichess\.org\/training\/sus2\n/); assert.equal((r.out.match(/training\//g) ?? []).length, 1);
+  const n = w.writes(); r = await w.run(["sync"], key); assert.equal(w.writes(), n, r.out);
+  // 取り込んだあとに解き直した問題は、最初の結果が残っているので候補に出さない
+  list[4].win = true; Object.assign(dashboard, dashOf(list, ["sus2", "sus4"]));
+  r = await w.run(["sync"], key); assert.match(r.out, /1問あります。次の問題です\n- .*sus2\n/); assert.match(r.out, /5問、正解4問（80%）/);
+  // 本人が結果を直すと、数字も直り、候補から消える
+  w.mock.set(rows().find((x) => x.リンク.endsWith("sus2")).id, { 結果: { select: { name: "不正解" } } });
+  r = await w.run(["sync"], key); assert.match(r.out, /最初の結果は、Lichessの数と合っています/); assert.match(r.out, /5問、正解3問（60%）/); assert.equal(rows().filter((x) => x.結果 === "不正解").length, 2);
+});
+
+test("解き直しの候補：絞りきれないとき、数が違うとき、印を付けたとき", () => {
+  const now = Date.parse("2027-01-20T12:00:00+09:00"), mk = (id, themes, o = {}) => ({ date: now - 864e5, win: true, last: true, seen: false, puzzle: { id, themes }, ...o }), ids = (r) => r.found.map((x) => x.puzzle.id);
+  const list = [mk("a", ["fork"]), mk("b", ["fork"]), mk("c", ["pin"])];
+  let r = redone(list, dashOf(list, ["a"]), now); assert.equal(r.n, 1); assert.deepEqual(ids(r), ["a", "b"]);
+  assert.deepEqual(redone(list.slice(1), dashOf(list, ["a"]), now), { differ: [3, 2] });
+  assert.equal(redone(list, null, now), null); assert.equal(redone(list, dashOf(list, []), now).n, 0);
+  assert.equal(redone([mk("a", ["fork"], { seen: true }), ...list.slice(1)], dashOf(list, ["a"]), now).n, 0);
+  const old = mk("z", ["pin"], { date: now - 40 * 864e5 }); r = redone([old, ...list], dashOf(list, ["c"]), now); assert.deepEqual(ids(r), ["c"]);
+  const many = Array.from({ length: 60 }, (_, i) => mk(`m${i}`, ["fork"])); r = redone(many, dashOf(many, many.slice(0, 20).map((x) => x.puzzle.id)), now); assert.equal(r.n, 20); assert.equal(r.sure, false); assert.equal(r.found.length, 60);
 });
 
 test("何か月も動かさなくても、間のパズルと対局が抜けない", async () => {

@@ -4,7 +4,7 @@ const uuid = (n) => `${String(n).padStart(8, "0")}-0000-4000-8000-000000000000`;
 const err = (status, code, message, extra = {}) => ({ status, body: { object: "error", status, code, message, ...extra } });
 const TYPES = ["title", "rich_text", "number", "select", "date", "checkbox", "url", "relation", "multi_select", "files"];
 
-export function startMock({ games = [], user = null, storm = null, puzzles = null, history = [] } = {}) {
+export function startMock({ games = [], user = null, storm = null, puzzles = null, history = [], dashboard = null } = {}) {
   let seq = 1; const dbs = new Map(), ds = new Map(), pages = new Map(), views = [], log = [], fail = [];
   const PARENT = uuid(1); seq = 2;
   const rt = (a) => a.map((x) => { if ((x.text?.content ?? "").length > 2000) throw err(400, "validation_error", "text too long"); return { type: "text", plain_text: x.text.content, text: x.text }; });
@@ -95,6 +95,7 @@ export function startMock({ games = [], user = null, storm = null, puzzles = nul
     if (P.endsWith("/rating-history")) return history;
     if (P.startsWith("/api/user/")) return user; if (P.startsWith("/api/storm/")) return storm;
     if (P === "/api/puzzle/activity") { if (H.authorization !== "Bearer lichess-token") throw err(401, "", "No such token"); return puzzles.filter((x) => x.date >= Number(url.searchParams.get("since") ?? 0)).map((x) => JSON.stringify(x)).join("\n"); }
+    if (P.startsWith("/api/puzzle/dashboard/") && dashboard) { if (H.authorization !== "Bearer lichess-token") throw err(401, "", "No such token"); return dashboard; }
     throw err(404, "", P);
   };
   const server = http.createServer((req, res) => {

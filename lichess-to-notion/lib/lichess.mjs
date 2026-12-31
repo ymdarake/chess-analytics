@@ -18,3 +18,5 @@ export const fetchStorm = (user) => json(`/api/storm/dashboard/${u(user)}?days=3
 export const fetchHistory = (user, token) => json(`/api/user/${u(user)}/rating-history`, token);
 /** 自分の鍵(puzzle:read)が要る。sinceMsがnullなら、登録した日から全部 */
 export const fetchPuzzles = (sinceMs, token) => ndjson(`/api/puzzle/activity${sinceMs === null ? "" : `?since=${sinceMs}`}`, token);
+/** 自分のパズルダッシュボード。最初に正解した数と、解き直して正解した数が、テーマごとに入っている */
+export const fetchPuzzleDashboard = (days, token) => json(`/api/puzzle/dashboard/${days}`, token);

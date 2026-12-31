@@ -65,8 +65,13 @@ export async function sync({ notion, cfg, ids, state, lichess, dry, now, log }) 
   for (const t of use) if (T[t].doubles.length) log(`注意：「${t}」に同じキーの行が2つ以上あります：${T[t].doubles.slice(0, 5).join("、")}。先に見つかった行だけを直します`);
 
   // Lichessは、解き直すと結果を最後のもので上書きする。先に書いた行があれば、その最初の結果を使う
-  const firstResult = new Map((T.パズルの履歴?.rows ?? []).filter((r) => r.結果).map((r) => [r.キー, r.結果 === "正解"]));
-  for (const x of lichess.puzzles ?? []) { const w = firstResult.get(puzzleKey(x)); if (w !== undefined) x.win = w; }
+  // lastはLichessのいまの結果、seenは本人が見て印を付けた問題
+  const before = new Map((T.パズルの履歴?.rows ?? []).map((r) => [r.キー, r]));
+  for (const x of lichess.puzzles ?? []) {
+    const r = before.get(puzzleKey(x)); x.last = x.win;
+    if (r?.結果) x.win = r.結果 === "正解";
+    x.seen = Boolean(r?.ミスクリック || r?.解き直し済み);
+  }
 
   // 本人が「ミスクリック」の印を付けた問題は、数と正解率の計算から外す
   if (lichess.build) lichess = { ...lichess, ...lichess.build(new Set((T.パズルの履歴?.rows ?? []).filter((r) => r.ミスクリック).map((r) => r.キー))) };

@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { Notion, secret } from "./lib/notion.mjs";
-import { fetchGames, fetchUser, fetchStorm, fetchPuzzles, fetchHistory } from "./lib/lichess.mjs";
+import { fetchGames, fetchUser, fetchStorm, fetchPuzzles, fetchHistory, fetchPuzzleDashboard } from "./lib/lichess.mjs";
 import { deriveGame } from "./lib/derive.mjs";
 import { setup } from "./lib/setup.mjs";
 import { sync } from "./lib/sync.mjs";
@@ -13,7 +13,8 @@ import { ORDER } from "./lib/schema.mjs";
 import { coach } from "./lib/coach.mjs";
 import { puzzleText, themeRows, puzzleKey } from "./lib/puzzles.mjs";
 import { byMonth, monthEnds, monthOf, prevMonth } from "./lib/months.mjs";
-import { dayMs, jstDate, addDays, weekTitle, mondayOf, stormDate } from "./lib/time.mjs";
+import { redone, DAYS } from "./lib/redo.mjs";
+import { dayMs, jstDate, jstStamp, addDays, weekTitle, mondayOf, stormDate } from "./lib/time.mjs";
 
 const HELP = `使い方: node chess.mjs <命令> [--dry-run] [--all] [--file 対局.ndjson] [--config 設定.json]
   preview  Lichessから読んで画面に出すだけ。Notionの鍵は要らない
@@ -53,8 +54,9 @@ async function loadLive(cfg, state = {}) {
   const history = await fetchHistory(cfg.lichess, token).catch(miss("点の履歴"));
   // 初めて(または--all)は登録した日から全部。2回目からは、前に動かした日の前の月から。30日前のほうが古ければ、そこから
   const today = jstDate(now), d30 = addDays(today, -29), first = typeof state.history === "string" && !o.all ? prevMonth(monthOf([state.history, today].sort()[0])) : null;
-  const from = first === null ? null : dayMs([d30, `${first}-01`].sort()[0]);
+  const from = first === null ? null : dayMs([addDays(today, -DAYS), `${first}-01`].sort()[0]);
   const puz = token ? await fetchPuzzles(from, token).catch(miss("パズルの履歴")) : null;
+  const dash = puz ? await fetchPuzzleDashboard(DAYS, token).catch(miss("解き直しの数")) : null;
   // 読んだ範囲より前の週は、数が欠けるので書かない
   const weekOf = (list) => (key) => (list && (from === null || key >= jstDate(from)) ? { "パズル(週)": puzzleText(list.filter((x) => { const d = jstDate(x.date); return d >= key && d <= addDays(key, 6); })) } : {});
   const liveOf = (list) => (key) => {
@@ -72,7 +74,19 @@ async function loadLive(cfg, state = {}) {
     const list = puz && puz.filter((x) => !bad.has(puzzleKey(x)));
     return { live: liveOf(list), week: weekOf(list), themes: list && themeRows(list.filter((x) => jstDate(x.date) >= d30)), months: list && byMonth(list, first) };
   };
-  return Object.assign(liveOf(puz), build(), { build, puzzles: puz, first, ends });
+  return Object.assign(liveOf(puz), build(), { build, puzzles: puz, first, ends, dash });
+}
+
+/** 最初は間違えたのに「正解」になっているかもしれない問題を、画面に出す。書き込みはしない */
+function printRedone(r) {
+  if (!r) return;
+  if (r.differ) { log(`解き直しの確認：Lichessは${r.differ[0]}問、こちらは${r.differ[1]}問で数が違うため、比べられませんでした`); return; }
+  if (!r.n) { log("解き直しの確認：最初の結果は、Lichessの数と合っています"); return; }
+  const max = 15;
+  log(`解き直しの確認：最初は間違えたのに「正解」になっているかもしれない問題が${r.n}問あります。${r.found.length ? (r.sure && r.found.length === r.n ? "次の問題です" : `候補は次の${r.found.length}問です`) : "候補は絞れませんでした"}`);
+  for (const x of r.found.slice(0, max)) log(`- ${jstStamp(x.date).slice(0, 16).replace("T", " ")}  難しさ${x.puzzle.rating ?? "-"}  https://lichess.org/training/${x.puzzle.id}`);
+  if (r.found.length > max) log(`  ほか${r.found.length - max}問`);
+  if (r.found.length) log("  最初に正解した問題をもう一度解いたときも、ここに出ます。間違えていた問題は、Notionの「パズルの履歴」で結果を「不正解」に直してください");
 }
 
 function needNotion() {
@@ -142,6 +156,7 @@ async function main() {
         for (const [why, n] of Object.entries(r.skip)) log(`対象外 ${n}局：${why}`);
       }
       printWeek(r.thisWeek, cfg, r.report, r.live(r.thisWeek));
+      if (cmd === "sync" && live.puzzles && r.T.パズルの履歴) printRedone(redone(live.puzzles, live.dash, now));
     } finally { if (!dry) save(statePath, JSON.stringify(state, null, 1)); }
   } finally { rmSync(lock, { force: true }); }
 }
