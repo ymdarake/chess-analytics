@@ -10,6 +10,7 @@ import { deriveGame } from "./lib/derive.mjs";
 import { setup } from "./lib/setup.mjs";
 import { sync } from "./lib/sync.mjs";
 import { coach } from "./lib/coach.mjs";
+import { puzzleText } from "./lib/puzzles.mjs";
 import { dayMs, jstDate, addDays, weekTitle, mondayOf, stormDate } from "./lib/time.mjs";
 
 const HELP = `使い方: node chess.mjs <命令> [--dry-run] [--all] [--file 対局.ndjson] [--config 設定.json]
@@ -52,11 +53,7 @@ async function loadLive(cfg) {
     if (p?.games) Object.assign(out, { パズル点: p.rating, パズル累計: p.games });
     const days = (storm?.days ?? []).filter((d) => { const s = stormDate(d._id, now); return s >= key && s <= addDays(key, 6); });
     if (days.length) out["Storm最高(週)"] = Math.max(...days.map((d) => d.score));
-    if (puz) {
-      const miss = {}; for (const x of puz) if (!x.win) for (const th of x.puzzle.themes) miss[th] = (miss[th] ?? 0) + 1;
-      const top = Object.entries(miss).filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([t, n]) => `${t} ${n}`);
-      out["パズル(週)"] = puz.length ? `${puz.length}問、正解${puz.filter((x) => x.win).length}問${top.length ? `。間違いが多いテーマ：${top.join("、")}` : ""}` : "0問";
-    }
+    if (puz) out["パズル(週)"] = puzzleText(puz);
     return out;
   };
 }
@@ -72,6 +69,7 @@ function printWeek(key, cfg, c, live = {}) {
   log(`${weekTitle(key, cfg.planStart)}`);
   log(`局数 ${n.局数}（全対局 ${n.全対局}、解析済み ${n.解析済み局数}）／大悪手 ${n["大悪手/局"] ?? "数字なし"}回/局／時間切れ負け ${n.時間切れ負け}${live.ラピッド ? `／ラピッド ${live.ラピッド}（偏差 ${live.偏差}）` : ""}`);
   log(`ミス 気づかなかった ${n.気づかなかった}、見えたのにやめた ${n.見えたのにやめた}、読み違えた ${n.読み違えた}、未分類 ${n.未分類}${n.多かった原因 ? `／負けた原因 ${n.多かった原因}` : ""}`);
+  if (live["パズル(週)"]) log(`パズル ${live["パズル(週)"]}`);
   log("判定"); for (const j of c.judge) log(`- ${j}`);
   if (!c.proposals.length) { log("来週の課題の案は、見直しと分類の記録も使うので、syncのあとに出ます"); return; }
   log("来週の課題の案"); c.proposals.forEach((p, i) => log(`${i + 1}. ${p}`));
@@ -91,7 +89,7 @@ async function main() {
     log(`Lichessの${cfg.lichess}：${games.length}局を読み、${ok.length}局が取り込みの対象`);
     for (const r of ok) log(`${r.game.対局}  ${r.game.区分}  ${r.game.終わり方}  大悪手${r.game.大悪手 ?? "-"}  20手目残り${r.game["20手目の残り秒"] ?? "-"}秒  ${r.game.序盤名}`);
     const gs = ok.map((r) => ({ ...r.game, id: r.game["Lichess ID"], 見直し済み: false })), ps = ok.flatMap((r) => r.positions.map((p) => ({ ...p, 分類: null, 対局: [r.game["Lichess ID"]] })));
-    const lv = live(key); if (Object.keys(lv).length) log(`いま：${Object.entries(lv).map(([k, v]) => `${k} ${v}`).join("、")}`);
+    const lv = live(key); if (Object.keys(lv).length) log(`いま：${Object.entries(lv).filter(([k]) => k !== "パズル(週)").map(([k, v]) => `${k} ${v}`).join("、")}`);
     const c = coach(key, { games: gs, positions: ps, studies: [] }, cfg.limits, cfg.advice);
     printWeek(key, cfg, { ...c, proposals: [], later: [] }, lv);
     return;

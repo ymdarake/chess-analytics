@@ -9,6 +9,7 @@ import { deriveGame, winPercent } from "../lib/derive.mjs";
 import { coach } from "../lib/coach.mjs";
 import { mondayOf, jstDate, weekTitle, stormDate } from "../lib/time.mjs";
 import { ADVICE } from "../lib/coach.mjs";
+import { puzzleText } from "../lib/puzzles.mjs";
 import { TABLES, ORDER, titleOf } from "../lib/schema.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
@@ -155,9 +156,16 @@ test("学習記録は日付から週へつながり、分が合計される。�
   w.mock.set(id, { 内容: { title: [{ type: "text", text: { content: "15章" } }] }, 日付: { date: { start: "2027-01-19" } }, 分: { number: 45 } });
   const r = await w.run(["sync"], { LICHESS_TOKEN: "lichess-token" }); assert.equal(r.code, 0, r.out);
   const wk = w.mock.rows("週の記録").find((x) => x.開始日キー === "2027-01-18");
-  assert.equal(wk.勉強の分, 45); assert.equal(wk.ラピッド, 1623); assert.equal(wk.偏差, 71); assert.equal(wk["Storm最高(週)"], 34); assert.equal(wk["パズル(週)"], "3問、正解1問。間違いが多いテーマ：quietMove 2");
+  assert.equal(wk.勉強の分, 45); assert.equal(wk.ラピッド, 1623); assert.equal(wk.偏差, 71); assert.equal(wk["Storm最高(週)"], 34); assert.equal(wk["パズル(週)"], "3問、正解1問（33%）\n場面：終盤 0%（1問中0問）");
   assert.deepEqual(w.mock.rows("学習記録")[0].週, [wk.id]);
   const next = w.mock.rows("週の記録").find((x) => x.開始日キー === "2027-01-25"); assert.match(next.課題の案, /^1\. /); assert.equal(next.今週の課題, "");
+});
+
+test("パズルはテーマごとに解いた数と正解率を出し、少ない数のテーマと、形ではない札は出さない", () => {
+  const p = (win, ...themes) => ({ win, puzzle: { themes } }), many = (n, x) => Array.from({ length: n }, () => x);
+  const list = [...many(6, p(true, "endgame", "fork", "crushing")), ...many(4, p(false, "endgame", "fork", "crushing")), ...many(1, p(true, "middlegame", "quietMove", "long")), ...many(4, p(false, "middlegame", "quietMove", "long")), ...many(4, p(false, "pin")), ...many(5, p(true, "mateIn2")), ...many(5, p(false, "someNewTheme"))];
+  assert.equal(puzzleText(list), "29問、正解12問（41%）\n場面：中盤 20%（5問中1問）、終盤 60%（10問中6問）\n正解率が低いテーマ（5問以上）：someNewTheme 0%（5問中0問）、静かな手 20%（5問中1問）、フォーク 60%（10問中6問）");
+  assert.equal(puzzleText([]), "0問"); assert.equal(puzzleText([{ win: true }]), "1問、正解1問（100%）");
 });
 
 test("100件を超えても全部読んで重複しない", async () => {

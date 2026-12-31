@@ -73,7 +73,7 @@ cp config.example.json config.json
 
 ## パズルの履歴も入れたいとき（任意）
 
-パズルの点と累計は鍵なしで入ります。週に何問解いて、どのテーマで間違えたかは、Lichessの鍵が要ります。Lichessの設定で `puzzle:read` だけの鍵を作り、同じやり方で `chess-lichess` の名前で入れてください。
+パズルの点と累計は鍵なしで入ります。週に解いた数、場面とテーマごとの正解率は、Lichessの鍵が要ります。テーマは、その週に5問以上解いたものだけを、正解率の低い順に出します。Lichessの設定で `puzzle:read` だけの鍵を作り、同じやり方で `chess-lichess` の名前で入れてください。
 
 ```sh
 security add-generic-password -s chess-lichess -a "$USER" -w
