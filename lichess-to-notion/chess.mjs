@@ -36,9 +36,11 @@ const statePath = join(data, "state.json");
 /** 生の対局は1局1ファイルで手元にも残す。Notionをやめても、サイトを作るときも、ここから作り直せる */
 function keepRaw(games) { for (const g of games) if (/^[A-Za-z0-9]{1,16}$/.test(g.id)) save(join(data, "games", `${g.id}.json`), JSON.stringify(g)); }
 
-async function loadGames(cfg) {
+async function loadGames(cfg, state = {}) {
   if (o.file) return readFileSync(o.file, "utf8").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
-  const since = o.all ? dayMs(cfg.since) : Math.max(dayMs(cfg.since), dayMs(addDays(jstDate(now), -cfg.refetchDays)));
+  // 長く動かさなかったときに間が抜けないよう、前に動かした日からさかのぼる
+  const last = [state.last ?? cfg.since, jstDate(now)].sort()[0];
+  const since = o.all ? dayMs(cfg.since) : Math.max(dayMs(cfg.since), dayMs(addDays(last, -cfg.refetchDays)));
   const games = await fetchGames(cfg.lichess, since, secret("LICHESS_TOKEN", "chess-lichess"));
   keepRaw(games); return games;
 }
@@ -49,8 +51,8 @@ async function loadLive(cfg, state = {}) {
   const token = secret("LICHESS_TOKEN", "chess-lichess"), miss = (n) => (e) => { log(`注意：${n}を取れませんでした（${e.message}）`); return null; };
   const user = await fetchUser(cfg.lichess).catch(miss("レート")), storm = await fetchStorm(cfg.lichess).catch(miss("Storm"));
   const history = await fetchHistory(cfg.lichess, token).catch(miss("点の履歴"));
-  // 初めて(または--all)は登録した日から全部。2回目からは前の月から。30日前のほうが古ければ、そこから
-  const today = jstDate(now), d30 = addDays(today, -29), first = state.history && !o.all ? prevMonth(monthOf(today)) : null;
+  // 初めて(または--all)は登録した日から全部。2回目からは、前に動かした日の前の月から。30日前のほうが古ければ、そこから
+  const today = jstDate(now), d30 = addDays(today, -29), first = typeof state.history === "string" && !o.all ? prevMonth(monthOf([state.history, today].sort()[0])) : null;
   const from = first === null ? null : dayMs([d30, `${first}-01`].sort()[0]);
   const puz = token ? await fetchPuzzles(from, token).catch(miss("パズルの履歴")) : null;
   // 読んだ範囲より前の週は、数が欠けるので書かない
@@ -130,10 +132,11 @@ async function main() {
     const dry = cmd === "week" || Boolean(o["dry-run"]);
     // 更新で表が増えたときは、setupを打ち直さなくても足す
     if (!dry && ORDER.some((t) => state.ids[t]) && ORDER.some((t) => !state.ids[t])) await prepare();
-    const live = await loadLive(cfg, state), games = await loadGames(cfg);
+    const live = await loadLive(cfg, state), games = await loadGames(cfg, state);
     try {
       const r = await sync({ notion, cfg, ids: state.ids, state: state.pages, lichess: { games, live, ...live }, dry, now, log });
-      if (!dry && live.months && r.T.月の記録 && r.T.テーマの推移 && r.T.パズルの履歴) state.history = true; // 過去の月は書き終えた
+      if (!dry && live.months && r.T.月の記録 && r.T.テーマの推移 && r.T.パズルの履歴) state.history = jstDate(now); // ここまでのパズルは書き終えた
+      if (!dry && !o.file) state.last = jstDate(now);
       if (cmd === "sync") {
         for (const [t, x] of Object.entries(r.T)) if (x.key) log(`${t}：${dry ? "作る予定" : "作った"} ${x.made}、${dry ? "直す予定" : "直した"} ${x.changed}${x.skipped ? `、捨てた行なので触らない ${x.skipped}` : ""}`);
         for (const [why, n] of Object.entries(r.skip)) log(`対象外 ${n}局：${why}`);

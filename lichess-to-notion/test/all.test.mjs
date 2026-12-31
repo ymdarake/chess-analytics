@@ -27,8 +27,8 @@ async function world(opts = {}) {
   const mock = await startMock({ games: upTo(NOW), user, storm, puzzles, ...opts });
   const dir = mkdtempSync(join(tmpdir(), "chess-")), cfg = join(dir, "config.json");
   writeFileSync(cfg, JSON.stringify({ ...base, parentPage: mock.parent }));
-  const run = (args, env = {}) => new Promise((ok) => {
-    const p = spawn(process.execPath, [join(root, "chess.mjs"), ...args, "--config", cfg, "--now", NOW], { env: { PATH: process.env.PATH, NOTION_BASE: mock.base, LICHESS_BASE: mock.base, NOTION_TOKEN: "test-token", ...env } });
+  const run = (args, env = {}, at = NOW) => new Promise((ok) => {
+    const p = spawn(process.execPath, [join(root, "chess.mjs"), ...args, "--config", cfg, "--now", at], { env: { PATH: process.env.PATH, NOTION_BASE: mock.base, LICHESS_BASE: mock.base, NOTION_TOKEN: "test-token", ...env } });
     let out = ""; p.stdout.on("data", (d) => (out += d)); p.stderr.on("data", (d) => (out += d)); p.on("close", (code) => ok({ code, out }));
   });
   open.push(() => { mock.close(); rmSync(dir, { recursive: true }); });
@@ -220,6 +220,16 @@ test("ミスクリックの印を付けた問題は、数と正解率から外�
   assert.equal(rows("パズルのテーマ")[0].解いた数, 4); assert.equal(rows("月の記録").find((x) => x.月キー === "2027-01").解いた数, 4); assert.equal(rows("テーマの推移")[0]["正解率(%)"], 100);
   assert.equal(rows("パズルの履歴").length, 5);
   const n = w.writes(); r = await w.run(["sync"], key); assert.equal(w.writes(), n, r.out);
+});
+
+test("何か月も動かさなくても、間のパズルと対局が抜けない", async () => {
+  const at = (d) => Date.parse(`${d}T12:00:00+09:00`), one = (d) => ({ date: at(d), win: true, puzzle: { id: `p${d.slice(5).replace("-", "")}`, rating: 2000, themes: ["fork"] } });
+  const list = [one("2027-01-19")], games = [], w = await ready({ puzzles: list, games }), key = { LICHESS_TOKEN: "lichess-token" };
+  let r = await w.run(["sync"], key); assert.equal(r.code, 0, r.out);
+  list.push(one("2027-02-10"), one("2027-05-20")); games.push({ ...sample()[0], id: "gapgame1", createdAt: at("2027-02-10") });
+  r = await w.run(["sync"], key, "2027-06-10T21:00:00+09:00"); assert.equal(r.code, 0, r.out);
+  assert.deepEqual(w.mock.rows("パズルの履歴").map((x) => x.解いた日.slice(0, 10)), ["2027-01-19", "2027-02-10", "2027-05-20"]);
+  assert.equal(w.mock.rows("対局").length, 1); assert.equal(w.mock.rows("月の記録").find((x) => x.月キー === "2027-02").解いた数, 1);
 });
 
 test("月の計算：点の式、棒、月の最後の点、年またぎ", () => {
