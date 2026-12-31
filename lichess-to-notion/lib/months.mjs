@@ -18,9 +18,9 @@ export function scoreBar(v, from) {
 }
 export const PUZZLE_FROM = 1400, RAPID_FROM = 800;
 
-/** Lichessの点の履歴 [年, 月(0始まり), 日, 点] から、月の最後の点を取り出す */
+/** Lichessの点の履歴 [年, 月(0始まり), 日, 点] から、月の最後の点を取り出す。名前は「puzzle」と「Puzzles」のどちらでもよい */
 export function monthEnds(history, name) {
-  const out = new Map(), pts = history?.find((h) => h.name === name)?.points ?? [];
+  const plain = (x) => String(x).toLowerCase().replace(/s$/, ""), out = new Map(), pts = history?.find((h) => plain(h.name) === plain(name))?.points ?? [];
   for (const [y, m, , r] of [...pts].sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2])) out.set(`${y}-${String(m + 1).padStart(2, "0")}`, r);
   return out;
 }

@@ -63,7 +63,8 @@ async function loadLive(cfg, state = {}) {
     if (days.length) out["Storm最高(週)"] = Math.max(...days.map((d) => d.score));
     return Object.assign(out, week(key));
   };
-  const ends = history?.length ? { puzzle: monthEnds(history, "Puzzles"), rapid: monthEnds(history, "Rapid") } : null;
+  const ends = history?.length ? { puzzle: monthEnds(history, "puzzle"), rapid: monthEnds(history, "rapid") } : null;
+  if (user?.perfs?.puzzle?.games && !ends?.puzzle.size) log("注意：パズルの点の履歴が空でした。月の記録の点は空のままです");
   return Object.assign(live, { week, puzzles: puz, themes: puz && themeRows(puz.filter((x) => jstDate(x.date) >= d30)), months: puz && byMonth(puz, first), first, ends });
 }
 

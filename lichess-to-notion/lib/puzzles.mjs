@@ -5,7 +5,8 @@ const PHASES = { opening: "序盤", middlegame: "中盤", endgame: "終盤" };
 const NOT_SKILL = new Set(["oneMove", "short", "long", "veryLong", "crushing", "advantage", "equality", "master", "masterVsMaster", "superGM", "mix", "healthyMix", "playerGames"]);
 const NAMES = {
   mate: "詰み", mateIn1: "1手詰め", mateIn2: "2手詰め", mateIn3: "3手詰め", mateIn4: "4手詰め", mateIn5: "5手以上の詰め", backRankMate: "最下段の詰み", smotheredMate: "窒息の詰み",
-  fork: "フォーク", pin: "ピン", skewer: "串刺し", discoveredAttack: "開き攻撃", discoveredCheck: "開き王手", doubleCheck: "両王手", hangingPiece: "浮き駒", trappedPiece: "駒を捕まえる", xRayAttack: "エックスレイ",
+  anastasiaMate: "アナスタシアの詰み", arabianMate: "アラビアの詰み", balestraMate: "バレストラの詰み", blindSwineMate: "7段目の2ルークの詰み", bodenMate: "ボーデンの詰み", cornerMate: "隅の詰み", doubleBishopMate: "2ビショップの詰み", dovetailMate: "鳩の尾の詰み", epauletteMate: "肩章の詰み", hookMate: "フックの詰み", killBoxMate: "キルボックスの詰み", morphysMate: "モーフィーの詰み", operaMate: "オペラの詰み", pillsburysMate: "ピルズベリーの詰み", swallowstailMate: "燕の尾の詰み", triangleMate: "三角の詰み", vukovicMate: "ヴコヴィッチの詰み",
+  fork: "フォーク", pin: "ピン", skewer: "串刺し", discoveredAttack: "開き攻撃", discoveredCheck: "開き王手", doubleCheck: "両王手", hangingPiece: "浮き駒", trappedPiece: "駒を捕まえる", collinearMove: "同じ筋で動く手", xRayAttack: "エックスレイ",
   sacrifice: "捨て駒", attraction: "おびき寄せ", deflection: "守りをそらす", capturingDefender: "守り駒を取る", interference: "利きを遮る", intermezzo: "間に挟む手", clearance: "場所を空ける", zugzwang: "ツークツワンク",
   quietMove: "静かな手", defensiveMove: "守りの手", exposedKing: "危ないキング", kingsideAttack: "キング側の攻め", queensideAttack: "クイーン側の攻め", attackingF2F7: "f2とf7の攻め",
   advancedPawn: "進んだポーン", promotion: "昇格", underPromotion: "クイーン以外への昇格", enPassant: "アンパッサン", castling: "キャスリング",

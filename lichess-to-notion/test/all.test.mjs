@@ -187,7 +187,7 @@ test("パズルのテーマの表：30日ぶんを1テーマ1行で書き、週�
 test("月の記録とテーマの推移：初回は過去の全部の月を書き、2回目は書き込み0件。前の月より古い行は残る", async () => {
   const at = (d) => Date.parse(`${d}T12:00:00+09:00`), many = (n, d, win, rating, ...themes) => Array.from({ length: n }, (_, i) => ({ date: at(d) + i * 6e4, win, puzzle: { id: `${themes[0]}${win ? "w" : "l"}${i}`, rating, themes } }));
   const list = [...many(4, "2025-03-31", true, 2000, "fork", "long"), ...many(6, "2025-03-31", false, 2000, "fork"), ...many(5, "2027-01-04", true, 2300, "fork"), ...many(3, "2027-01-04", true, 2300, "pin")];
-  const history = [{ name: "Puzzles", points: [[2025, 2, 30, 1900], [2025, 2, 31, 1950], [2027, 0, 4, 2410]] }, { name: "Rapid", points: [[2027, 0, 5, 1600]] }];
+  const history = [{ name: "puzzle", points: [[2025, 2, 30, 1900], [2025, 2, 31, 1950], [2027, 0, 4, 2410]] }, { name: "rapid", points: [[2027, 0, 5, 1600]] }];
   const w = await ready({ puzzles: list, history }), key = { LICHESS_TOKEN: "lichess-token" }, rows = (t) => w.mock.rows(t);
   const d = [...w.mock.ds.values()].find((x) => x.title === "学習記録"), id = "aaaaaaaa-0000-4000-8000-000000000000";
   w.mock.pages.set(id, { id, parent: { type: "data_source_id", data_source_id: d.id }, in_trash: false, vals: {} }); w.mock.set(id, { 内容: { title: [{ type: "text", text: { content: "昔の勉強" } }] }, 日付: { date: { start: "2025-03-31" } } });
@@ -212,7 +212,7 @@ test("月の記録とテーマの推移：初回は過去の全部の月を書�
 test("月の計算：点の式、棒、月の最後の点、年またぎ", () => {
   assert.equal(score({ n: 10, win: 5, rating: 20000 }), 2000); assert.equal(scoreBar(2412, 1400), "██████████░░░░░░ 2412");
   assert.equal(scoreBar(900, 1400), "░░░░░░░░░░░░░░░░ 900"); assert.equal(scoreBar(null, 1400), ""); assert.equal(prevMonth("2027-01"), "2026-12"); assert.equal(prevMonth("2027-10"), "2027-09");
-  assert.equal(monthEnds([{ name: "Puzzles", points: [[2026, 11, 31, 2412], [2026, 11, 2, 2300]] }], "Puzzles").get("2026-12"), 2412); assert.equal(monthEnds(null, "Puzzles").size, 0);
+  assert.equal(monthEnds([{ name: "Puzzles", points: [[2026, 11, 31, 2412], [2026, 11, 2, 2300]] }], "puzzle").get("2026-12"), 2412); assert.equal(monthEnds(null, "Puzzles").size, 0);
 });
 
 test("前の版から更新しても、syncだけで新しい表が足される。Notionで先に作った表は使い回す", async () => {
