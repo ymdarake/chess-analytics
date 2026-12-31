@@ -14,6 +14,7 @@ export function toNotion(type, v) {
   switch (type) {
     case "title": case "rich_text": return { [type]: text(v) };
     case "select": return { select: v ? { name: v } : null };
+    case "files": return { files: v ? [{ type: "external", name: "盤面", external: { url: v } }] : [] };
     case "multi_select": return { multi_select: (v ?? []).map((name) => ({ name })) };
     case "date": return { date: v ? { start: v } : null };
     case "relation": return { relation: (v ?? []).map((id) => ({ id })) };
@@ -27,6 +28,7 @@ export function fromNotion(p) {
   switch (p.type) {
     case "title": case "rich_text": return v.map((x) => x.plain_text).join("");
     case "select": return v?.name ?? null;
+    case "files": return v[0]?.external?.url ?? v[0]?.file?.url ?? null;
     case "multi_select": return v.map((x) => x.name);
     case "date": return v?.start ?? null;
     case "relation": return v.map((r) => r.id);
@@ -35,6 +37,7 @@ export function fromNotion(p) {
 }
 /** 同じ値か。日付は書き方が変わって返るので、時刻として比べる */
 export function same(type, a, b) {
+  if (type === "files") return Boolean(a) || !b; // 絵は一度入れたら書き直さない(Notionが住所を変えて返しても、毎回書かないため)
   if (type === "date" && a && b) return Date.parse(a) === Date.parse(b);
   if (type === "relation" || type === "multi_select") return [...(a ?? [])].sort().join() === [...(b ?? [])].sort().join();
   if (type === "title" || type === "rich_text") return (a ?? "") === String(b ?? "").slice(0, 2000);

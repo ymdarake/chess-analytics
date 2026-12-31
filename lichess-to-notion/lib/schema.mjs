@@ -96,11 +96,11 @@ export const TABLES = {
   パズルの履歴: {
     key: "キー", optional: true,
     columns: {
-      問題: t("title"), 解き直し済み: t("checkbox", "me"), メモ: t("rich_text", "me"), 結果: s("auto", "正解", "不正解"), 解いた日: t("date"), 難しさ: t("number"),
+      問題: t("title"), 盤面: t("files"), 解き直し済み: t("checkbox", "me"), ミスクリック: t("checkbox", "me"), メモ: t("rich_text", "me"), 結果: s("auto", "正解", "不正解"), 解いた日: t("date"), 難しさ: t("number"),
       場面: s("auto", "序盤", "中盤", "終盤"), テーマ: t("multi_select"), リンク: t("url"), キー: t("rich_text"),
     },
     views: [
-      { name: "間違えた問題", type: "table", show: ["リンク", "難しさ", "テーマ", "場面", "解いた日", "解き直し済み", "メモ"], filter: { and: [{ property: "結果", select: { equals: "不正解" } }, { property: "解き直し済み", checkbox: { equals: false } }] }, sorts: [["解いた日", "descending"]] },
+      { name: "間違えた問題", type: "table", show: ["リンク", "解き直し済み", "ミスクリック", "難しさ", "テーマ", "場面", "解いた日", "メモ"], filter: { and: [{ property: "結果", select: { equals: "不正解" } }, { property: "解き直し済み", checkbox: { equals: false } }, { property: "ミスクリック", checkbox: { equals: false } }] }, sorts: [["解いた日", "descending"]] },
     ],
   },
 };

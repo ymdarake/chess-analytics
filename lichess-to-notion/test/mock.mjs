@@ -2,7 +2,7 @@
 import http from "node:http";
 const uuid = (n) => `${String(n).padStart(8, "0")}-0000-4000-8000-000000000000`;
 const err = (status, code, message, extra = {}) => ({ status, body: { object: "error", status, code, message, ...extra } });
-const TYPES = ["title", "rich_text", "number", "select", "date", "checkbox", "url", "relation", "multi_select"];
+const TYPES = ["title", "rich_text", "number", "select", "date", "checkbox", "url", "relation", "multi_select", "files"];
 
 export function startMock({ games = [], user = null, storm = null, puzzles = null, history = [] } = {}) {
   let seq = 1; const dbs = new Map(), ds = new Map(), pages = new Map(), views = [], log = [], fail = [];
@@ -40,7 +40,7 @@ export function startMock({ games = [], user = null, storm = null, puzzles = nul
       page.vals[p.id] = x;
     }
   };
-  const empty = { title: [], rich_text: [], relation: [], multi_select: [], checkbox: false };
+  const empty = { title: [], rich_text: [], relation: [], multi_select: [], files: [], checkbox: false };
   const out = (page, only) => {
     const d = ds.get(page.parent.data_source_id), properties = {};
     for (const p of Object.values(d.properties)) if (!only || p.type === "title" || only.has(p.name) || only.has(p.id)) properties[p.name] = { id: p.id, type: p.type, [p.type]: page.vals[p.id] ?? empty[p.type] ?? null };
@@ -112,7 +112,7 @@ export function startMock({ games = [], user = null, storm = null, puzzles = nul
   });
   return new Promise((ok) => server.listen(0, "127.0.0.1", () => ok({
     base: `http://127.0.0.1:${server.address().port}`, parent: PARENT, log, fail, views, pages, dbs, ds, err, games,
-    rows: (t) => { const d = [...ds.values()].find((x) => x.title === t); return [...pages.values()].filter((p) => p.parent.data_source_id === d.id && !p.in_trash).map((p) => ({ id: p.id, ...Object.fromEntries(Object.entries(out(p).properties).map(([k, v]) => [k, Array.isArray(v[v.type]) ? (v.type === "relation" ? v.relation.map((r) => r.id) : v.type === "multi_select" ? v.multi_select.map((o) => o.name) : v[v.type].map((x) => x.plain_text).join("")) : v[v.type]?.name ?? v[v.type]?.start ?? v[v.type]])) })); },
+    rows: (t) => { const d = [...ds.values()].find((x) => x.title === t); return [...pages.values()].filter((p) => p.parent.data_source_id === d.id && !p.in_trash).map((p) => ({ id: p.id, ...Object.fromEntries(Object.entries(out(p).properties).map(([k, v]) => [k, Array.isArray(v[v.type]) ? (v.type === "relation" ? v.relation.map((r) => r.id) : v.type === "multi_select" ? v.multi_select.map((o) => o.name) : v.type === "files" ? v.files[0]?.external.url ?? "" : v[v.type].map((x) => x.plain_text).join("")) : v[v.type]?.name ?? v[v.type]?.start ?? v[v.type]])) })); },
     set: (id, props) => { const p = pages.get(id); setVals(p, ds.get(p.parent.data_source_id), props); },
     close: () => server.close(),
   })));

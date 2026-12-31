@@ -11,7 +11,7 @@ import { setup } from "./lib/setup.mjs";
 import { sync } from "./lib/sync.mjs";
 import { ORDER } from "./lib/schema.mjs";
 import { coach } from "./lib/coach.mjs";
-import { puzzleText, themeRows } from "./lib/puzzles.mjs";
+import { puzzleText, themeRows, puzzleKey } from "./lib/puzzles.mjs";
 import { byMonth, monthEnds, monthOf, prevMonth } from "./lib/months.mjs";
 import { dayMs, jstDate, addDays, weekTitle, mondayOf, stormDate } from "./lib/time.mjs";
 
@@ -54,18 +54,23 @@ async function loadLive(cfg, state = {}) {
   const from = first === null ? null : dayMs([d30, `${first}-01`].sort()[0]);
   const puz = token ? await fetchPuzzles(from, token).catch(miss("パズルの履歴")) : null;
   // 読んだ範囲より前の週は、数が欠けるので書かない
-  const week = (key) => (puz && (from === null || key >= jstDate(from)) ? { "パズル(週)": puzzleText(puz.filter((x) => { const d = jstDate(x.date); return d >= key && d <= addDays(key, 6); })) } : {});
-  const live = (key) => {
+  const weekOf = (list) => (key) => (list && (from === null || key >= jstDate(from)) ? { "パズル(週)": puzzleText(list.filter((x) => { const d = jstDate(x.date); return d >= key && d <= addDays(key, 6); })) } : {});
+  const liveOf = (list) => (key) => {
     const out = {}, r = user?.perfs?.rapid, p = user?.perfs?.puzzle;
     if (r?.games) Object.assign(out, { ラピッド: r.rating, 偏差: r.rd });
     if (p?.games) Object.assign(out, { パズル点: p.rating, パズル累計: p.games });
     const days = (storm?.days ?? []).filter((d) => { const s = stormDate(d._id, now); return s >= key && s <= addDays(key, 6); });
     if (days.length) out["Storm最高(週)"] = Math.max(...days.map((d) => d.score));
-    return Object.assign(out, week(key));
+    return Object.assign(out, weekOf(list)(key));
   };
   const ends = history?.length ? { puzzle: monthEnds(history, "puzzle"), rapid: monthEnds(history, "rapid") } : null;
   if (user?.perfs?.puzzle?.games && !ends?.puzzle.size) log("注意：パズルの点の履歴が空でした。月の記録の点は空のままです");
-  return Object.assign(live, { week, puzzles: puz, themes: puz && themeRows(puz.filter((x) => jstDate(x.date) >= d30)), months: puz && byMonth(puz, first), first, ends });
+  // badは、計算から外す問題のキー
+  const build = (bad = new Set()) => {
+    const list = puz && puz.filter((x) => !bad.has(puzzleKey(x)));
+    return { live: liveOf(list), week: weekOf(list), themes: list && themeRows(list.filter((x) => jstDate(x.date) >= d30)), months: list && byMonth(list, first) };
+  };
+  return Object.assign(liveOf(puz), build(), { build, puzzles: puz, first, ends });
 }
 
 function needNotion() {
@@ -133,7 +138,7 @@ async function main() {
         for (const [t, x] of Object.entries(r.T)) if (x.key) log(`${t}：${dry ? "作る予定" : "作った"} ${x.made}、${dry ? "直す予定" : "直した"} ${x.changed}${x.skipped ? `、捨てた行なので触らない ${x.skipped}` : ""}`);
         for (const [why, n] of Object.entries(r.skip)) log(`対象外 ${n}局：${why}`);
       }
-      printWeek(r.thisWeek, cfg, r.report, live(r.thisWeek));
+      printWeek(r.thisWeek, cfg, r.report, r.live(r.thisWeek));
     } finally { if (!dry) save(statePath, JSON.stringify(state, null, 1)); }
   } finally { rmSync(lock, { force: true }); }
 }

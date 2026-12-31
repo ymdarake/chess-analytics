@@ -3,7 +3,7 @@ import { TABLES, ORDER } from "./schema.mjs";
 import { checkTypes } from "./setup.mjs";
 import { toNotion, fromNotion, same } from "./notion.mjs";
 import { deriveGame } from "./derive.mjs";
-import { historyRow } from "./puzzles.mjs";
+import { historyRow, puzzleKey } from "./puzzles.mjs";
 import { coach } from "./coach.mjs";
 import { monthRow, trendRows, monthOf } from "./months.mjs";
 import { jstDate, mondayOf, addDays, weekTitle } from "./time.mjs";
@@ -64,6 +64,9 @@ export async function sync({ notion, cfg, ids, state, lichess, dry, now, log }) 
   for (const t of use) await T[t].load();
   for (const t of use) if (T[t].doubles.length) log(`注意：「${t}」に同じキーの行が2つ以上あります：${T[t].doubles.slice(0, 5).join("、")}。先に見つかった行だけを直します`);
 
+  // 本人が「ミスクリック」の印を付けた問題は、数と正解率の計算から外す
+  if (lichess.build) lichess = { ...lichess, ...lichess.build(new Set((T.パズルの履歴?.rows ?? []).filter((r) => r.ミスクリック).map((r) => r.キー))) };
+
   const week = (monday) => T.週.upsert({ 週: weekTitle(monday, cfg.planStart), 開始日キー: monday, 開始日: monday });
   const weeks = new Map(), weekId = async (m) => { if (!weeks.has(m)) weeks.set(m, await week(m)); return weeks.get(m)?.id; };
   const link = (id) => (id ? [id] : []);
@@ -107,11 +110,12 @@ export async function sync({ notion, cfg, ids, state, lichess, dry, now, log }) 
     for (const x of [...data.games.map((g) => g.日時), ...data.studies.map((s) => s.日付)]) if (x) months.add(monthOf(x.length === 10 ? x : jstDate(Date.parse(x))));
     for (const m of [...months].sort()) await M.upsert(monthRow(m, data, { puzzles: byM && m >= (lichess.first ?? "") ? byM : null, ends: lichess.ends }, cfg.limits.kinds));
   }
-  if (T.テーマの推移 && byM) for (const row of trendRows(byM)) await T.テーマの推移.upsert(row);
+  // 印を付けて5問を切ったテーマも、前に書いた行があれば直す
+  if (T.テーマの推移 && byM) for (const row of trendRows(byM, 1)) if (row.解いた数 >= 5 || T.テーマの推移.byKey.has(row.キー)) await T.テーマの推移.upsert(row);
   if (T.パズルの履歴 && lichess.puzzles) {
-    const H = T.パズルの履歴, fresh = lichess.puzzles.filter((x) => x.puzzle?.id && !H.byKey.has(`${x.puzzle.id}@${x.date}`)).length;
+    const H = T.パズルの履歴, fresh = lichess.puzzles.filter((x) => x.puzzle?.id && !H.byKey.has(puzzleKey(x))).length;
     if (fresh > 50 && !dry) log(`パズルの履歴を${fresh}問書きます。終わるまで数分かかります`);
     for (const x of lichess.puzzles) if (x.puzzle?.id) await H.upsert(historyRow(x));
   }
-  return { T, skip, report, thisWeek, row: T.週.byKey.get(thisWeek) };
+  return { T, skip, report, live: lichess.live, thisWeek, row: T.週.byKey.get(thisWeek) };
 }

@@ -10,7 +10,7 @@ import { coach } from "../lib/coach.mjs";
 import { mondayOf, jstDate, weekTitle, stormDate } from "../lib/time.mjs";
 import { ADVICE } from "../lib/coach.mjs";
 import { score, scoreBar, monthEnds, prevMonth } from "../lib/months.mjs";
-import { puzzleText, bar } from "../lib/puzzles.mjs";
+import { puzzleText, bar, boardImage } from "../lib/puzzles.mjs";
 import { TABLES, ORDER, titleOf } from "../lib/schema.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
@@ -207,6 +207,19 @@ test("月の記録とテーマの推移：初回は過去の全部の月を書�
   r = await w.run(["sync"]); assert.equal(r.code, 0, r.out); assert.equal(m("2027-01").解いた数, 8); // 鍵が無い日は、パズルの数字を消さない
   const me = m("2027-01"); w.mock.set(me.id, { ひとこと: { rich_text: [{ type: "text", text: { content: "よくやった" } }] } });
   r = await w.run(["sync", "--all"], key); assert.equal(m("2027-01").ひとこと, "よくやった"); assert.equal(rows("月の記録").length, 2); assert.equal(rows("パズルの履歴").length, 18); assert.equal(rows("パズルの履歴").find((x) => x.id === one.id).解き直し済み, true);
+});
+
+test("ミスクリックの印を付けた問題は、数と正解率から外す。盤面の絵は解く側が手前", async () => {
+  const at = Date.parse("2027-01-19T12:00:00+09:00"), list = Array.from({ length: 5 }, (_, i) => ({ date: at + i * 6e4, win: i > 0, puzzle: { id: `abcd${i}`, rating: 2000, themes: ["fork"], fen: "8/8/8/8/8/8/8/K1k5 b - - 0 1", lastMove: "a2a1" } }));
+  const w = await ready({ puzzles: list }), key = { LICHESS_TOKEN: "lichess-token" }, rows = (t) => w.mock.rows(t);
+  let r = await w.run(["sync"], key); assert.equal(r.code, 0, r.out); assert.match(r.out, /5問、正解4問（80%）/);
+  const miss = rows("パズルの履歴").find((x) => x.結果 === "不正解"); assert.equal(miss.盤面, boardImage(list[0].puzzle));
+  assert.equal(miss.盤面, "https://lichess1.org/export/fen.gif?fen=8%2F8%2F8%2F8%2F8%2F8%2F8%2FK1k5+b+-+-+0+1&color=black&lastMove=a2a1&variant=standard&theme=brown&piece=cburnett");
+  w.mock.set(miss.id, { ミスクリック: { checkbox: true } });
+  r = await w.run(["sync"], key); assert.equal(r.code, 0, r.out); assert.match(r.out, /4問、正解4問（100%）/);
+  assert.equal(rows("パズルのテーマ")[0].解いた数, 4); assert.equal(rows("月の記録").find((x) => x.月キー === "2027-01").解いた数, 4); assert.equal(rows("テーマの推移")[0]["正解率(%)"], 100);
+  assert.equal(rows("パズルの履歴").length, 5);
+  const n = w.writes(); r = await w.run(["sync"], key); assert.equal(w.writes(), n, r.out);
 });
 
 test("月の計算：点の式、棒、月の最後の点、年またぎ", () => {

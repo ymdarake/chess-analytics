@@ -35,12 +35,21 @@ export const themeRows = (list) => [...tally(list)].filter(([t]) => isSkill(t)).
   テーマ: themeName(t), 棒: bar(win, n), "正解率(%)": Math.round((win / n) * 100), 解いた数: n, 正解数: win, 種類: isPhase(t) ? "場面" : "テーマ", キー: t,
 }));
 
+export const puzzleKey = (x) => `${x.puzzle?.id}@${x.date}`;
+
+/** Lichessが配る盤面の絵。解く側を手前にして、相手の最後の手に色を付ける */
+export function boardImage({ fen, lastMove }) {
+  if (!fen) return null;
+  const q = new URLSearchParams({ fen, color: fen.split(" ")[1] === "b" ? "black" : "white", ...(lastMove && { lastMove }), variant: "standard", theme: "brown", piece: "cburnett" });
+  return `https://lichess1.org/export/fen.gif?${q}`;
+}
+
 /** 「パズルの履歴」の行。1問1行 */
 export function historyRow(x) {
   const all = x.puzzle.themes ?? [], phase = all.find(isPhase), skills = all.filter((t) => isSkill(t) && !isPhase(t)).map(themeName);
   return {
     問題: `${x.puzzle.rating ?? ""} ${skills.slice(0, 2).join("、") || (phase ? themeName(phase) : x.puzzle.id)}`.trim(), 結果: x.win ? "正解" : "不正解", 解いた日: jstStamp(x.date), 難しさ: x.puzzle.rating ?? null,
-    場面: phase ? themeName(phase) : null, テーマ: skills, リンク: `https://lichess.org/training/${x.puzzle.id}`, キー: `${x.puzzle.id}@${x.date}`,
+    場面: phase ? themeName(phase) : null, テーマ: skills, リンク: `https://lichess.org/training/${x.puzzle.id}`, キー: puzzleKey(x), 盤面: boardImage(x.puzzle),
   };
 }
 
