@@ -1,7 +1,7 @@
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync, symlinkSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startMock } from "./mock.mjs";
@@ -12,6 +12,7 @@ import { ADVICE } from "../lib/coach.mjs";
 import { score, scoreBar, monthEnds, prevMonth } from "../lib/months.mjs";
 import { puzzleText, bar, boardImage } from "../lib/puzzles.mjs";
 import { redone } from "../lib/redo.mjs";
+import { auto, autoEnd, plist, stableNode, takeLock, LABEL } from "../lib/auto.mjs";
 import { TABLES, ORDER, titleOf } from "../lib/schema.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
@@ -246,6 +247,38 @@ test("Lichessで解き直して正解すると「解き直し済み」が付く�
   // 何か月もあとに、古い問題を解き直した
   r = await w.run(["sync"], key, "2027-06-10T21:00:00+09:00"); assert.equal(r.code, 0, r.out); assert.ok(!row(2).解き直し済み);
   list[2].win = true; r = await w.run(["sync"], key, "2027-07-10T21:00:00+09:00"); assert.equal(r.code, 0, r.out); assert.ok(row(2).解き直し済み, r.out); assert.equal(w.mock.rows("月の記録").find((x) => x.月キー === "2027-01").解いた数, 3);
+});
+
+test("自動：登録、やり直し、状態、取り消し。鍵が無ければ登録しない", async () => {
+  const home = mkdtempSync(join(tmpdir(), "home-")), data = join(home, "app/data"), file = join(home, `Library/LaunchAgents/${LABEL}.plist`); open.push(() => rmSync(home, { recursive: true }));
+  let calls = [], out = [], busy = 2; const o = { script: join(home, "Documents/a&b/chess.mjs"), cfgPath: join(home, "c.json"), data, keys: { notion: "secret-n", lichess: "secret-l" }, log: (s) => out.push(s), home, uid: 501, platform: "darwin", wait: 1, ctl: (a) => { calls.push(a.join(" ")); return a[0] === "bootstrap" ? busy-- <= 0 : a[0] === "print" ? existsSync(file) : false; } };
+  await auto("on", o);
+  assert.deepEqual(calls, [`bootout gui/501/${LABEL}`, ...Array(3).fill(`bootstrap gui/501 ${file}`)]); assert.match(out.join("\n"), /注意：このフォルダはDocumentsの中/);
+  const x = readFileSync(file, "utf8"); assert.match(x, /<string>sync<\/string>\n {4}<string>--auto<\/string>/); assert.match(x, /a&amp;b/); assert.match(x, /<key>StartCalendarInterval<\/key>\n {2}<dict>\n {4}<key>Minute<\/key>\n {4}<integer>7<\/integer>/); assert.ok(!x.includes("secret-"));
+  out = []; await auto("status", o); assert.match(out.join("\n"), /動いています（毎時7分）\n最後に成功：まだありません/);
+  autoEnd(data, null, () => {}, Date.parse("2027-01-20T12:00:00+09:00")); out = []; await auto("off", o); assert.ok(!existsSync(file)); await auto("status", o); assert.match(out.join("\n"), /止まっています.*\n最後に成功：2027-01-20 12:00/);
+  await assert.rejects(auto("on", { ...o, keys: {} }), /Notionの鍵/); await assert.rejects(auto("on", { ...o, platform: "linux" }), /Macだけ/);
+  busy = 99; await assert.rejects(auto("on", o), /登録できません/); assert.ok(!existsSync(file));
+});
+
+test("自動：3回続けて失敗したら知らせ、成功したら数え直す。nodeは変わらない入口を使う", () => {
+  const dir = mkdtempSync(join(tmpdir(), "auto-")), told = []; open.push(() => rmSync(dir, { recursive: true }));
+  const end = (e) => autoEnd(dir, e, (t) => told.push(t)), bad = new Error("つながりません");
+  end(bad); end(bad); assert.equal(told.length, 0); end(bad); assert.equal(told.length, 1); assert.match(told[0], /3回続けて失敗.*つながりません/);
+  for (let i = 0; i < 24; i++) end(bad); assert.equal(told.length, 2);
+  end(null); end(bad); end(bad); assert.equal(told.length, 2); assert.equal(JSON.parse(readFileSync(join(dir, "auto.json"), "utf8")).fails, 2);
+  const bin = join(dir, "bin"); mkdirSync(bin); symlinkSync(process.execPath, join(bin, "node"));
+  assert.equal(stableNode(process.execPath, `/nowhere:${bin}`), join(bin, "node")); assert.equal(stableNode(process.execPath, "/nowhere"), process.execPath);
+  assert.match(plist({ node: "/n", script: "/s", cfgPath: "/c", log: "/l" }), /<key>RunAtLoad<\/key>\n {2}<true\/>/);
+});
+
+test("強制終了で残った札は外して動く。動いている取り込みがあれば、自動は静かに休む", async () => {
+  const w = await ready(), lock = join(w.dir, "data/lock"), st = () => JSON.parse(readFileSync(join(w.dir, "data/auto.json"), "utf8"));
+  writeFileSync(lock, "999999999"); let r = await w.run(["sync", "--auto"]); assert.equal(r.code, 0, r.out); assert.ok(!existsSync(lock)); assert.ok(st().ok); assert.match(r.out, /^--- 20/);
+  writeFileSync(lock, String(process.pid)); r = await w.run(["sync"]); assert.equal(r.code, 1); assert.match(r.out, /別の取り込みが動いています/);
+  r = await w.run(["sync", "--auto"]); assert.equal(r.code, 0, r.out); assert.match(r.out, /今回は休みます/); assert.equal(st().fails, 0); assert.ok(existsSync(lock));
+  const old = Date.now() / 1000 - 7 * 3600; utimesSync(lock, old, old); takeLock(lock); assert.equal(readFileSync(lock, "utf8"), String(process.pid)); rmSync(lock);
+  r = await w.run(["sync", "--auto"], { NOTION_TOKEN: "wrong" }); assert.equal(r.code, 1); assert.equal(st().fails, 1);
 });
 
 /** Lichessのパズルダッシュボードと同じ数え方。fは解き直して正解した問題のid */

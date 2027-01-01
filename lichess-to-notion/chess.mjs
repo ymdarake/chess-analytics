@@ -14,6 +14,7 @@ import { coach } from "./lib/coach.mjs";
 import { puzzleText, themeRows, puzzleKey } from "./lib/puzzles.mjs";
 import { byMonth, monthEnds, monthOf, prevMonth } from "./lib/months.mjs";
 import { redone, DAYS } from "./lib/redo.mjs";
+import { auto, autoStart, autoEnd, takeLock } from "./lib/auto.mjs";
 import { dayMs, jstDate, jstStamp, addDays, weekTitle, mondayOf, stormDate } from "./lib/time.mjs";
 
 const HELP = `使い方: node chess.mjs <命令> [--dry-run] [--all] [--file 対局.ndjson] [--config 設定.json]
@@ -21,11 +22,12 @@ const HELP = `使い方: node chess.mjs <命令> [--dry-run] [--all] [--file 対
   setup    Notionに表を8つ作る(今ある表は使い回す)
   sync     取り込んで、週の数字と来週の課題の案を書く
   week     今週の数字、判定、来週の課題の案を画面に出す(書き込まない)
+  auto     syncを1時間ごとに自動で動かす(Macだけ)。auto on で始め、auto off で止め、auto status で様子を見る
   --dry-run  syncで、書かずに件数だけ出す
   --all      直近28日だけでなく、config.jsonのsinceから全部見直す
   --file     Lichessの代わりに、保存した対局を読む`;
 
-const { values: o, positionals: [cmd] } = parseArgs({ allowPositionals: true, options: { "dry-run": { type: "boolean" }, all: { type: "boolean" }, file: { type: "string" }, config: { type: "string" }, now: { type: "string" } } });
+const { values: o, positionals: [cmd, sub] } = parseArgs({ allowPositionals: true, options: { "dry-run": { type: "boolean" }, all: { type: "boolean" }, file: { type: "string" }, config: { type: "string" }, now: { type: "string" }, auto: { type: "boolean" } } });
 const cfgPath = resolve(o.config ?? join(dirname(fileURLToPath(import.meta.url)), "config.json"));
 const data = join(dirname(cfgPath), "data");
 const now = o.now ? Date.parse(o.now) : Date.now();
@@ -109,11 +111,16 @@ function printWeek(key, cfg, c, live = {}) {
 }
 
 async function main() {
-  if (!["preview", "setup", "sync", "week"].includes(cmd)) { log(HELP); process.exitCode = cmd && cmd !== "help" ? 2 : 0; return; }
+  if (!["preview", "setup", "sync", "week", "auto"].includes(cmd) || (cmd === "auto" && !["on", "off", "status", undefined].includes(sub))) { log(HELP); process.exitCode = cmd && cmd !== "help" ? 2 : 0; return; }
   const cfg = readJson(cfgPath);
   if (!cfg) throw new Error(`設定がありません: ${cfgPath}。config.example.jsonをconfig.jsonの名前で写し、lichessに自分のユーザー名を入れてください`);
   // ページのURLをそのまま貼っても、番号だけを取り出す
   if (cfg.parentPage) cfg.parentPage = cfg.parentPage.split("?")[0].replaceAll("-", "").match(/[0-9a-f]{32}$/i)?.[0] ?? cfg.parentPage;
+
+  if (cmd === "auto") {
+    await auto(sub ?? "status", { script: fileURLToPath(import.meta.url), cfgPath, data, keys: { notion: secret("NOTION_TOKEN", "chess-notion"), lichess: secret("LICHESS_TOKEN", "chess-lichess") }, log });
+    return;
+  }
 
   if (cmd === "preview") {
     const live = await loadLive(cfg), games = await loadGames(cfg), key = mondayOf(jstDate(now));
@@ -130,8 +137,7 @@ async function main() {
   const notion = needNotion(), lock = join(data, "lock");
   const state = readJson(statePath, { ids: {}, pages: {} });
   mkdirSync(data, { recursive: true });
-  try { writeFileSync(lock, String(process.pid), { flag: "wx" }); }
-  catch { throw new Error(`別の取り込みが動いています。動いていなければ ${lock} を消してください`); }
+  takeLock(lock);
   try {
     const prepare = async () => {
       const before = state.ids; state.ids = await setup(notion, cfg, log);
@@ -164,4 +170,10 @@ async function main() {
     } finally { if (!dry) save(statePath, JSON.stringify(state, null, 1)); }
   } finally { rmSync(lock, { force: true }); }
 }
-main().catch((e) => { console.error(`止まりました：${e.message}`); process.exitCode = 1; });
+const byAuto = cmd === "sync" && o.auto;
+if (byAuto) autoStart(data, log);
+main().then(() => { if (byAuto) autoEnd(data); }, (e) => {
+  if (byAuto && e.busy) { log("手で打った取り込みが動いているので、今回は休みます"); return; }
+  console.error(`止まりました：${e.message}`); process.exitCode = 1;
+  if (byAuto) autoEnd(data, e);
+});
