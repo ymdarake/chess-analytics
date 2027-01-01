@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // Lichessの記録をNotionへ取り込む。使い方は node chess.mjs help
 import { readFileSync, writeFileSync, mkdirSync, existsSync, renameSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { Notion, secret } from "./lib/notion.mjs";
+import { Notion, secret, keychain } from "./lib/notion.mjs";
 import { fetchGames, fetchUser, fetchStorm, fetchPuzzles, fetchHistory, fetchPuzzleDashboard } from "./lib/lichess.mjs";
 import { deriveGame } from "./lib/derive.mjs";
 import { setup } from "./lib/setup.mjs";
@@ -15,9 +16,11 @@ import { puzzleText, themeRows, puzzleKey } from "./lib/puzzles.mjs";
 import { byMonth, monthEnds, monthOf, prevMonth } from "./lib/months.mjs";
 import { redone, DAYS } from "./lib/redo.mjs";
 import { auto, autoStart, autoEnd, takeLock } from "./lib/auto.mjs";
+import { init } from "./lib/init.mjs";
 import { dayMs, jstDate, jstStamp, addDays, weekTitle, mondayOf, stormDate } from "./lib/time.mjs";
 
 const HELP = `使い方: node chess.mjs <命令> [--dry-run] [--all] [--file 対局.ndjson] [--config 設定.json]
+  init     はじめの準備。設定、鍵、表、自動の取り込みを、順に聞きながら済ませる(Macだけ)
   preview  Lichessから読んで画面に出すだけ。Notionの鍵は要らない
   setup    Notionに表を8つ作る(今ある表は使い回す)
   sync     取り込んで、週の数字と来週の課題の案を書く
@@ -94,7 +97,7 @@ function printRedone(r) {
 
 function needNotion() {
   const token = secret("NOTION_TOKEN", "chess-notion");
-  if (!token) throw new Error("Notionの鍵がありません。READMEの「はじめに1回」の2を見てください");
+  if (!token) throw new Error("Notionの鍵がありません。node chess.mjs init を打つと、入れられます");
   return new Notion(token);
 }
 
@@ -111,14 +114,23 @@ function printWeek(key, cfg, c, live = {}) {
 }
 
 async function main() {
-  if (!["preview", "setup", "sync", "week", "auto"].includes(cmd) || (cmd === "auto" && !["on", "off", "status", undefined].includes(sub))) { log(HELP); process.exitCode = cmd && cmd !== "help" ? 2 : 0; return; }
+  if (!["init", "preview", "setup", "sync", "week", "auto"].includes(cmd) || (cmd === "auto" && !["on", "off", "status", undefined].includes(sub))) { log(HELP); process.exitCode = cmd && cmd !== "help" ? 2 : 0; return; }
+  if (cmd === "init") {
+    const me = fileURLToPath(import.meta.url);
+    await init({
+      cfgPath, data, save, log, example: join(dirname(me), "config.example.json"), getKey: keychain,
+      check: { user: fetchUser, notion: async (key, page) => (await new Notion(key).children(page)).filter((b) => b.type === "child_database").length, lichess: (key) => fetchPuzzles(Date.now(), key) },
+      run: (args) => spawnSync(process.execPath, [me, ...args, "--config", cfgPath], { stdio: "inherit" }).status,
+    });
+    return;
+  }
   const cfg = readJson(cfgPath);
-  if (!cfg) throw new Error(`設定がありません: ${cfgPath}。config.example.jsonをconfig.jsonの名前で写し、lichessに自分のユーザー名を入れてください`);
+  if (!cfg) throw new Error(`設定がありません: ${cfgPath}。node chess.mjs init を打つと、順に聞きながら作ります`);
   // ページのURLをそのまま貼っても、番号だけを取り出す
   if (cfg.parentPage) cfg.parentPage = cfg.parentPage.split("?")[0].replaceAll("-", "").match(/[0-9a-f]{32}$/i)?.[0] ?? cfg.parentPage;
 
   if (cmd === "auto") {
-    await auto(sub ?? "status", { script: fileURLToPath(import.meta.url), cfgPath, data, keys: { notion: secret("NOTION_TOKEN", "chess-notion"), lichess: secret("LICHESS_TOKEN", "chess-lichess") }, log });
+    await auto(sub ?? "status", { script: fileURLToPath(import.meta.url), cfgPath, data, keys: { notion: keychain("chess-notion"), lichess: keychain("chess-lichess") }, log });
     return;
   }
 

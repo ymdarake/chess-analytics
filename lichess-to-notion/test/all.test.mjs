@@ -13,6 +13,7 @@ import { score, scoreBar, monthEnds, prevMonth } from "../lib/months.mjs";
 import { puzzleText, bar, boardImage } from "../lib/puzzles.mjs";
 import { redone } from "../lib/redo.mjs";
 import { auto, autoEnd, plist, stableNode, takeLock, LABEL } from "../lib/auto.mjs";
+import { init, pageId } from "../lib/init.mjs";
 import { TABLES, ORDER, titleOf } from "../lib/schema.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
@@ -279,6 +280,24 @@ test("強制終了で残った札は外して動く。動いている取り込�
   r = await w.run(["sync", "--auto"]); assert.equal(r.code, 0, r.out); assert.match(r.out, /今回は休みます/); assert.equal(st().fails, 0); assert.ok(existsSync(lock));
   const old = Date.now() / 1000 - 7 * 3600; utimesSync(lock, old, old); takeLock(lock); assert.equal(readFileSync(lock, "utf8"), String(process.pid)); rmSync(lock);
   r = await w.run(["sync", "--auto"], { NOTION_TOKEN: "wrong" }); assert.equal(r.code, 1); assert.equal(st().fails, 1);
+});
+
+test("init：足りない所だけを聞く。使えない鍵は入れ直し、見えないページは接続を足すよう伝える", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "init-")), cfgPath = join(dir, "config.json"), P = "0123456789abcdef0123456789abcdef"; open.push(() => rmSync(dir, { recursive: true }));
+  const keys = {}, out = [], ran = []; let answers, adds = ["bad-n", "good-n", "good-l"], shared = false, tables = 8;
+  const fail = (status) => { throw Object.assign(new Error("x"), { status }); };
+  const o = { cfgPath, data: join(dir, "data"), example: join(root, "config.example.json"), save: (p, v) => writeFileSync(p, v), getKey: (n) => keys[n] ?? null, platform: "darwin", tty: true, log: (s) => out.push(s),
+    ask: async (q) => { out.push(q); assert.ok(answers.length, `余計な質問: ${q}`); return answers.shift(); }, add: (n) => { keys[n] = adds.shift(); return true; }, run: async (a) => { ran.push(a.join(" ")); return 0; },
+    check: { user: async (n) => n === "nobody" && fail(404), notion: async (k, page) => { assert.equal(page, P); if (k !== "good-n") fail(401); if (!shared) { shared = true; fail(404); } return tables; }, lichess: async (k) => k !== "good-l" && fail(401) } };
+  answers = ["y", "nobody", "me-1", "だめ", `https://app.notion.com/p/Lichess-${P}?v=1`, "y", "y", "y", "y", "y", "y"];
+  await init(o); assert.equal(answers.length, 0);
+  const cfg = JSON.parse(readFileSync(cfgPath, "utf8")); assert.equal(cfg.lichess, "me-1"); assert.equal(cfg.parentPage, P); assert.equal(cfg.refetchDays, 28);
+  assert.deepEqual(ran, ["setup", "sync", "auto on"]); assert.match(out.join("\n"), /使えませんでした[\s\S]*ページが見えません[\s\S]*Lichessの鍵：まだありません/); assert.ok(!/good-|bad-/.test(out.join() + readFileSync(cfgPath, "utf8")));
+  ran.length = 0; answers = ["n", "n"]; await init(o); assert.deepEqual(ran, ["setup"]); // 2回目は、取り込みと自動だけを聞く
+  delete keys["chess-notion"]; answers = ["n"]; ran.length = 0; await init(o); assert.deepEqual(ran, []);
+  keys["chess-notion"] = "good-n"; tables = 0; answers = ["n"]; await init(o); assert.deepEqual(ran, []); // 表の無いページには、聞いてから作る
+  rmSync(cfgPath); answers = ["n"]; await init(o); assert.ok(!existsSync(cfgPath));
+  await assert.rejects(init({ ...o, tty: false }), /ターミナル/); assert.equal(pageId("https://app.notion.com/p/a-01234567-89ab-cdef-0123-456789abcdef#x"), P);
 });
 
 /** Lichessのパズルダッシュボードと同じ数え方。fは解き直して正解した問題のid */

@@ -3,7 +3,10 @@ import { execFileSync } from "node:child_process";
 import { request, baseUrl, HttpError } from "./http.mjs";
 
 export function secret(envName, keychainName) {
-  if (process.env[envName]) return process.env[envName];
+  return process.env[envName] || keychain(keychainName);
+}
+/** キーチェーンだけを見る。自動で動くときは環境変数が無いので、準備ではこちらで確かめる */
+export function keychain(keychainName) {
   if (process.platform !== "darwin") return null;
   try { return execFileSync("security", ["find-generic-password", "-s", keychainName, "-w"], { stdio: ["ignore", "pipe", "ignore"], timeout: 120_000 }).toString().trim() || null; }
   catch { return null; }

@@ -59,7 +59,7 @@ export async function auto(sub, { script, cfgPath, data, keys, log, home = proce
     log("自動の取り込みを止めました。手で打つsyncはそのまま使えます"); return;
   }
   if (sub === "on") {
-    if (!keys.notion) throw new Error("Notionの鍵がありません。READMEの「はじめに1回」の2を見てください");
+    if (!keys.notion) throw new Error("Notionの鍵がありません。node chess.mjs init を打つと、入れられます");
     const guarded = ["Desktop", "Documents", "Downloads"].find((d) => script.startsWith(join(home, d) + "/"));
     if (guarded) log(`注意：このフォルダは${guarded}の中にあり、Macが自動の読み書きを止めることがあります。動かないときは、ホームのすぐ下などへ移して、もう一度onを打ってください`);
     if (!keys.lichess) log("注意：Lichessの鍵が無いので、パズルの履歴は入りません");
