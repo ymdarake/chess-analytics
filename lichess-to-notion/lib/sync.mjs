@@ -70,6 +70,8 @@ export async function sync({ notion, cfg, ids, state, lichess, dry, now, log }) 
   for (const x of lichess.puzzles ?? []) {
     const r = before.get(puzzleKey(x)); x.last = x.win;
     if (r?.結果) x.win = r.結果 === "正解";
+    // 問題の難しさは、Lichessで毎日少しずつ動く。最初に書いた値に決めて、行と過去の月の点が動き続けないようにする
+    if (Number.isFinite(r?.難しさ) && x.puzzle) x.puzzle.rating = r.難しさ;
     x.seen = Boolean(r?.ミスクリック || r?.解き直し済み);
   }
 

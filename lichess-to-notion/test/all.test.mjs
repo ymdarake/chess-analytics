@@ -233,6 +233,8 @@ test("Lichessで解き直して結果が正解に変わっても、最初の結�
   list[0].win = true; // 解き直して正解した
   let n = w.writes(); r = await w.run(["sync"], key); assert.equal(r.code, 0, r.out); assert.match(r.out, /5問、正解3問（60%）/); assert.equal(w.writes(), n + 1, r.out); // 書くのは「解き直し済み」の印だけ
   n = w.writes(); r = await w.run(["sync"], key); assert.equal(w.writes(), n, r.out);
+  for (const x of list) x.puzzle.rating += 25; // 問題の難しさは、Lichessで日々動く
+  n = w.writes(); r = await w.run(["sync"], key); assert.equal(w.writes(), n, r.out); assert.ok(rows("パズルの履歴").every((x) => x.難しさ === 2000)); assert.equal(rows("月の記録").find((x) => x.月キー === "2027-01").問題の難しさ, 2000);
   r = await w.run(["sync", "--all"], key); assert.match(r.out, /5問、正解3問（60%）/);
   assert.equal(rows("パズルの履歴").filter((x) => x.結果 === "不正解").length, 2); assert.equal(rows("パズルのテーマ")[0].正解数, 3); assert.equal(rows("月の記録").find((x) => x.月キー === "2027-01")["正解率(%)"], 60);
 });
