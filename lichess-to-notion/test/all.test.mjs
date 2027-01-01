@@ -1,7 +1,7 @@
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync, symlinkSync, utimesSync } from "node:fs";
+import { spawn, execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, chmodSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync, symlinkSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startMock } from "./mock.mjs";
@@ -14,6 +14,7 @@ import { puzzleText, bar, boardImage } from "../lib/puzzles.mjs";
 import { redone } from "../lib/redo.mjs";
 import { auto, autoEnd, plist, stableNode, takeLock, LABEL } from "../lib/auto.mjs";
 import { init, pageId } from "../lib/init.mjs";
+import { send, remoteDir, httpsUrl } from "../lib/send.mjs";
 import { TABLES, ORDER, titleOf } from "../lib/schema.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
@@ -298,6 +299,26 @@ test("init：足りない所だけを聞く。使えない鍵は入れ直し、�
   keys["chess-notion"] = "good-n"; tables = 0; answers = ["n"]; await init(o); assert.deepEqual(ran, []); // 表の無いページには、聞いてから作る
   rmSync(cfgPath); answers = ["n"]; await init(o); assert.ok(!existsSync(cfgPath));
   await assert.rejects(init({ ...o, tty: false }), /ターミナル/); assert.equal(pageId("https://app.notion.com/p/a-01234567-89ab-cdef-0123-456789abcdef#x"), P);
+});
+
+test("send：設定と記録だけを送る。前のものは残し、断れば何も変えない", async () => {
+  const top = mkdtempSync(join(tmpdir(), "send-")), A = join(top, "a b"), B = join(top, "b"), rel = "x y/repo/lichess-to-notion", app = join(A, rel), dst = join(B, rel), bin = join(top, "bin"); open.push(() => rmSync(top, { recursive: true }));
+  for (const d of [join(app, "data/games"), B, bin]) mkdirSync(d, { recursive: true });
+  // 本物のsshの代わりに、ホームだけ違うshで動かす
+  writeFileSync(join(bin, "ssh"), `#!/bin/sh\nwhile [ "$1" = -o ]; do shift 2; done\n[ "$1" = -O ] && exit 0\n[ "$1" = studio ] || exit 255\nHOME='${B}' exec sh -c "$2"\n`); chmodSync(join(bin, "ssh"), 0o755);
+  const git = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { cwd: join(A, "x y/repo"), stdio: "pipe" });
+  writeFileSync(join(app, "chess.mjs"), "1"); writeFileSync(join(app, ".gitignore"), "data/\nconfig.json\n"); git("init", "-q"); git("add", "."); git("commit", "-qm", "x"); git("remote", "add", "origin", join(A, "x y/repo"));
+  for (const [f, v] of Object.entries({ "config.json": "new", "data/state.json": "{1}", "data/games/a.json": "g", "data/lock": "1", "data/auto.json": "{}", "data/auto.log": "l" })) writeFileSync(join(app, f), v);
+  let out = [], answers = [], off = 0; const o = { app, cfgPath: join(app, "config.json"), data: join(app, "data"), home: A, log: (s) => out.push(s), ask: async () => answers.shift(), stopAuto: async () => { off++; return true; }, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, stamp: "1" };
+  answers = ["n"]; await send("studio", undefined, o); assert.ok(!existsSync(dst)); assert.equal(off, 0);
+  answers = ["y"]; await send("studio", undefined, o);
+  const got = (f) => readFileSync(join(dst, f), "utf8"); assert.equal(got("config.json"), "new"); assert.equal(got("data/games/a.json"), "g"); assert.equal(got("data/state.json"), "{1}");
+  assert.deepEqual(readdirSync(join(dst, "data")).sort(), ["games", "state.json"]); assert.equal(off, 1); assert.match(out.join("\n"), /送りました[\s\S]*cd ~\/x\\ y\/repo\/lichess-to-notion && git pull && node chess.mjs init/);
+  writeFileSync(join(dst, "config.json"), "theirs"); answers = ["n"]; await send("studio", undefined, { ...o, stamp: "2" }); assert.equal(got("config.json"), "theirs");
+  answers = ["y"]; await send("studio", `~/${rel}`, { ...o, stamp: "2" }); assert.equal(got("config.json"), "new"); assert.equal(got("config.json.bak-2"), "theirs"); assert.equal(got("data.bak-2/state.json"), "{1}"); assert.ok(!readdirSync(dst).some((f) => f.startsWith(".incoming")));
+  mkdirSync(join(B, "Library/LaunchAgents"), { recursive: true }); writeFileSync(join(B, `Library/LaunchAgents/${LABEL}.plist`), ""); await assert.rejects(send("studio", undefined, o), /auto off/);
+  await assert.rejects(send("other", undefined, o), /つながりません/); await assert.rejects(send("-oProxyCommand=x", undefined, o), /送り先/); await assert.rejects(send(undefined, undefined, o), /送り先/);
+  assert.equal(remoteDir("/Users/a/r", "/Users/a", "/opt/it's").sh, "'/opt/it'\\''s'"); assert.throws(() => remoteDir("/opt/r", "/Users/a"), /ホームの外/); assert.equal(httpsUrl("git@github.com:u/r.git\n"), "https://github.com/u/r.git");
 });
 
 /** Lichessのパズルダッシュボードと同じ数え方。fは解き直して正解した問題のid */

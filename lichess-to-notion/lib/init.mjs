@@ -8,7 +8,7 @@ import { createInterface } from "node:readline/promises";
 
 export const pageId = (s) => String(s ?? "").trim().split(/[?#]/)[0].replaceAll("-", "").match(/[0-9a-f]{32}$/i)?.[0] ?? null;
 
-async function askTty(q) {
+export async function askTty(q) {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   try { return (await Promise.race([rl.question(q), new Promise((_, no) => rl.once("close", () => no(new Error("途中でやめました。もう一度 node chess.mjs init を打つと、続きからできます"))))])).trim(); }
   finally { rl.close(); }
@@ -27,11 +27,12 @@ export async function init({ cfgPath, example, data, save, getKey, check, run, l
   if (!tty) throw new Error("initは、質問に答えながら進めます。ターミナルで直接打ってください");
   const yes = async (q) => { for (;;) { const a = (await ask(`${q} [y/n] `)).toLowerCase(); if (["y", "yes", "はい"].includes(a)) return true; if (["n", "no", "いいえ"].includes(a)) return false; } };
 
+  if (process.env.SSH_CONNECTION) log("注意：sshごしでは、鍵がキーチェーンに入らないことがあります。うまくいかないときは、このMacの画面のターミナルで打ってください\n");
   log("1/4 設定");
   let cfg = existsSync(cfgPath) ? JSON.parse(readFileSync(cfgPath, "utf8")) : null, dirty = false;
   if (!cfg) {
-    log("config.jsonがありません。前に別のMacで使っていたなら、そのMacの config.json と data フォルダをこのフォルダへ写すと、本の名前なども引き継げます");
-    if (!await yes("写さずに、新しく作りますか？")) { log("写してから、もう一度 node chess.mjs init を打ってください"); return; }
+    log("config.jsonがありません。前に別のMacで使っていたなら、そのMacの 設定と記録を移すと、本の名前なども引き継げます。前のMacで node chess.mjs send このMacのsshの名前 を打ちます");
+    if (!await yes("移さずに、新しく作りますか？")) { log("移してから、もう一度 node chess.mjs init を打ってください"); return; }
     cfg = JSON.parse(readFileSync(example, "utf8")); dirty = true;
   } else if (!existsSync(join(data, "state.json"))) log("注意：dataフォルダがまだありません。別のMacで使っていたなら、写しておくと、消した行や外した印の記録も引き継げます。無くても行は重複しません");
   while (!cfg.lichess || cfg.lichess === "your-lichess-name") {

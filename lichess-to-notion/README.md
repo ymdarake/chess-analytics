@@ -13,7 +13,17 @@ node chess.mjs init
 
 設定、鍵2つ、Notionの表、1回目の取り込み、1時間ごとの自動の取り込みを、順に聞きながら済ませます。済んでいる所は飛ばすので、途中でやめても、もう一度打てば続きからできます。鍵はmacOSのキーチェーンの入力へ直接貼ります。このプログラムの画面にもファイルにも残りません。
 
-別のMacへ移すときは、前のMacで `node chess.mjs auto off` を打ち、`config.json` と `data` フォルダを新しいMacの同じ場所へ写してから、`init` を打ちます。
+### 別のMacへ移す
+
+これまで使っていたMacで、`ssh` のあとにいつも打つ名前を付けて打ちます。
+
+```sh
+node chess.mjs send mac-studio
+```
+
+`config.json` と `data` フォルダを、新しいMacの同じ場所（ホームから見て）へ送ります。違う場所なら `node chess.mjs send mac-studio ~/work/chess-analytics/lichess-to-notion` のように書きます。プログラムが無ければ、聞いてからGitHubで取ってきます。向こうに前のものがあれば、聞いてから、別の名前で残して置き換えます。
+
+鍵は送りません。送り終わったら、新しいMacの画面のターミナルで `node chess.mjs init` を打って入れます。前のMacの自動の取り込みは止まります。
 
 ## 手で1つずつ進めるとき
 

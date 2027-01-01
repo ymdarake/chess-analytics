@@ -50,10 +50,12 @@ ${args}
 const launchctl = (args) => { try { execFileSync("launchctl", args, { stdio: "ignore", timeout: 30_000 }); return true; } catch { return false; } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+export const autoFile = (home = process.env.HOME) => join(home, "Library/LaunchAgents", `${LABEL}.plist`);
+
 /** sub: on / off / status。home、uid、ctl、platformは検査で差し替える */
 export async function auto(sub, { script, cfgPath, data, keys, log, home = process.env.HOME, uid = process.getuid?.(), ctl = launchctl, platform = process.platform, wait = 1000 }) {
   if (platform !== "darwin") throw new Error("自動で動かす命令は、Macだけで使えます");
-  const file = join(home, "Library/LaunchAgents", `${LABEL}.plist`), target = `gui/${uid}`, out = join(data, "auto.log");
+  const file = autoFile(home), target = `gui/${uid}`, out = join(data, "auto.log");
   if (sub === "off") {
     ctl(["bootout", `${target}/${LABEL}`]); rmSync(file, { force: true });
     log("自動の取り込みを止めました。手で打つsyncはそのまま使えます"); return;

@@ -15,8 +15,9 @@ import { coach } from "./lib/coach.mjs";
 import { puzzleText, themeRows, puzzleKey } from "./lib/puzzles.mjs";
 import { byMonth, monthEnds, monthOf, prevMonth } from "./lib/months.mjs";
 import { redone, DAYS } from "./lib/redo.mjs";
-import { auto, autoStart, autoEnd, takeLock } from "./lib/auto.mjs";
-import { init } from "./lib/init.mjs";
+import { auto, autoStart, autoEnd, takeLock, autoFile } from "./lib/auto.mjs";
+import { init, askTty } from "./lib/init.mjs";
+import { send } from "./lib/send.mjs";
 import { dayMs, jstDate, jstStamp, addDays, weekTitle, mondayOf, stormDate } from "./lib/time.mjs";
 
 const HELP = `使い方: node chess.mjs <命令> [--dry-run] [--all] [--file 対局.ndjson] [--config 設定.json]
@@ -26,11 +27,12 @@ const HELP = `使い方: node chess.mjs <命令> [--dry-run] [--all] [--file 対
   sync     取り込んで、週の数字と来週の課題の案を書く
   week     今週の数字、判定、来週の課題の案を画面に出す(書き込まない)
   auto     syncを1時間ごとに自動で動かす(Macだけ)。auto on で始め、auto off で止め、auto status で様子を見る
+  send     設定と記録を、sshでつながる別のMacへ移す。send 送り先 [相手のフォルダ]
   --dry-run  syncで、書かずに件数だけ出す
   --all      直近28日だけでなく、config.jsonのsinceから全部見直す
   --file     Lichessの代わりに、保存した対局を読む`;
 
-const { values: o, positionals: [cmd, sub] } = parseArgs({ allowPositionals: true, options: { "dry-run": { type: "boolean" }, all: { type: "boolean" }, file: { type: "string" }, config: { type: "string" }, now: { type: "string" }, auto: { type: "boolean" } } });
+const { values: o, positionals: [cmd, sub, third] } = parseArgs({ allowPositionals: true, options: { "dry-run": { type: "boolean" }, all: { type: "boolean" }, file: { type: "string" }, config: { type: "string" }, now: { type: "string" }, auto: { type: "boolean" } } });
 const cfgPath = resolve(o.config ?? join(dirname(fileURLToPath(import.meta.url)), "config.json"));
 const data = join(dirname(cfgPath), "data");
 const now = o.now ? Date.parse(o.now) : Date.now();
@@ -114,7 +116,7 @@ function printWeek(key, cfg, c, live = {}) {
 }
 
 async function main() {
-  if (!["init", "preview", "setup", "sync", "week", "auto"].includes(cmd) || (cmd === "auto" && !["on", "off", "status", undefined].includes(sub))) { log(HELP); process.exitCode = cmd && cmd !== "help" ? 2 : 0; return; }
+  if (!["init", "preview", "setup", "sync", "week", "auto", "send"].includes(cmd) || (cmd === "auto" && !["on", "off", "status", undefined].includes(sub))) { log(HELP); process.exitCode = cmd && cmd !== "help" ? 2 : 0; return; }
   if (cmd === "init") {
     const me = fileURLToPath(import.meta.url);
     await init({
@@ -122,6 +124,14 @@ async function main() {
       check: { user: fetchUser, notion: async (key, page) => (await new Notion(key).children(page)).filter((b) => b.type === "child_database").length, lichess: (key) => fetchPuzzles(Date.now(), key) },
       run: (args) => spawnSync(process.execPath, [me, ...args, "--config", cfgPath], { stdio: "inherit" }).status,
     });
+    return;
+  }
+  if (cmd === "send") {
+    const me = fileURLToPath(import.meta.url), lock = join(data, "lock");
+    const stopAuto = async () => { if (process.platform !== "darwin" || !existsSync(autoFile())) return false; await auto("off", { script: me, cfgPath, data, keys: {}, log: () => {} }); return true; };
+    const hold = existsSync(data); if (hold) takeLock(lock); // 送っている間に取り込みが動いて、中身が変わらないようにする
+    try { await send(sub, third, { app: dirname(me), cfgPath, data, log, ask: askTty, stopAuto, stamp: jstStamp(Date.now()).slice(0, 19).replace(/\D/g, "") }); }
+    finally { if (hold) rmSync(lock, { force: true }); }
     return;
   }
   const cfg = readJson(cfgPath);
