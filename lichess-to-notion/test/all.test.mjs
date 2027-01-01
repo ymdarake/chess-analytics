@@ -125,6 +125,52 @@ test("週の表を消して、キーが空の行を手で並べた表に替え�
   const n = w.writes(); await w.run(["sync"]); assert.equal(w.writes(), n);
 });
 
+test("表を別のワークスペースへ複製して続ける：行は重複せず、本人の列、印、最初の結果、つながりが残る", async () => {
+  const at = Date.parse("2027-01-19T12:00:00+09:00"), list = Array.from({ length: 6 }, (_, i) => ({ date: at + i * 6e4, win: i > 2, puzzle: { id: `move${i}`, rating: 2000, themes: ["fork"] } }));
+  const w = await ready({ puzzles: list }), key = { LICHESS_TOKEN: "lichess-token" }, rows = (t) => w.mock.rows(t), cfg = join(w.dir, "config.json"), rich = (s) => ({ rich_text: [{ type: "text", text: { content: s } }] });
+  let r = await w.run(["sync"], key); assert.equal(r.code, 0, r.out);
+  const puz = (i) => rows("パズルの履歴").find((x) => x.キー.startsWith(`move${i}@`));
+  w.mock.set(puz(0).id, { ミスクリック: { checkbox: true }, メモ: rich("手がすべった") }); list[1].win = true; list[2].win = true;
+  await w.run(["sync"], key); w.mock.set(puz(2).id, { 解き直し済み: { checkbox: false } }); // 自動で付いた印を、本人が外した
+  w.mock.set(rows("対局")[0].id, { 教訓: rich("急がない") }); w.mock.set(rows("週の記録")[0].id, { ふりかえり: rich("良い週") });
+  const gone = rows("対局")[5]; w.mock.pages.get(gone.id).in_trash = true; await w.run(["sync"], key);
+  const names = [...ORDER.map(titleOf)], look = () => JSON.stringify(names.map((t) => rows(t).map(({ id, 週, 対局, 局面, 学習記録, ...x }) => x))), count = () => names.map((t) => rows(t).length), before = look(), n0 = count();
+  const parent = w.mock.copy(); writeFileSync(cfg, JSON.stringify({ ...JSON.parse(readFileSync(cfg, "utf8")), parentPage: parent }));
+  let n = w.writes(); r = await w.run(["sync"], key); assert.equal(r.code, 1); assert.match(r.out, /前と変わっています/); assert.equal(w.writes(), n);
+  // 複製の途中: 行が足りない、表が足りない。どちらも何も書かずに止まる
+  const late = [...w.mock.pages].find(([, p]) => p.parent.data_source_id === [...w.mock.ds.values()].find((d) => d.title === "パズルの履歴").id); w.mock.pages.delete(late[0]);
+  r = await w.run(["setup"]); assert.equal(r.code, 1); assert.match(r.out, /まだ無い行があります：対局 1行、パズルの履歴 1行/);
+  const db = [...w.mock.dbs.values()].find((d) => d.title === "テーマの推移"); w.mock.dbs.delete(db.id);
+  r = await w.run(["setup"]); assert.equal(r.code, 1); assert.match(r.out, /まだ無い表があります：テーマの推移/); assert.equal(w.writes(), n);
+  w.mock.dbs.set(db.id, db); w.mock.pages.set(...late);
+  r = await w.run(["setup"]); assert.equal(r.code, 1); assert.match(r.out, /まだ無い行があります：対局 1行。/); // 前に捨てた行だけになった
+  r = await w.run(["setup", "--force"]); assert.equal(r.code, 0, r.out); assert.equal(w.mock.dbs.size, 8); assert.doesNotMatch(r.out, /作りました|足しました/); assert.equal(w.writes(), n);
+  r = await w.run(["sync"], key); assert.equal(r.code, 0, r.out); assert.deepEqual(count(), n0); assert.match(r.out, /対局：作った 0、直した 0、捨てた行なので触らない 1/);
+  const sorted = (s) => JSON.parse(s).map((t) => t.map((x) => JSON.stringify(x)).sort()); assert.deepEqual(sorted(look()), sorted(before)); assert.equal(w.writes(), n, r.out);
+  assert.ok(!puz(2).解き直し済み); assert.equal(puz(0).メモ, "手がすべった"); assert.equal(puz(1).結果, "不正解");
+  const weeks = new Set(rows("週の記録").map((x) => x.id)); assert.ok(rows("対局").every((g) => weeks.has(g.週[0])));
+  // つながりが元の表を指したままなら、書く前に止まる
+  const rel = [...w.mock.ds.values()].find((d) => d.title === "対局").properties.週.relation; rel.data_source_id = "elsewhere";
+  r = await w.run(["setup"]); assert.equal(r.code, 1); assert.match(r.out, /別の表につながっています/);
+});
+
+test("setup：前に使っていた表が1つも無いページでは、--forceが無ければ作らない", async () => {
+  const w = await ready(), dbs = [...w.mock.dbs.keys()]; for (const d of dbs) w.mock.dbs.delete(d);
+  let n = w.writes(), r = await w.run(["setup"]); assert.equal(r.code, 1); assert.match(r.out, /1つもありません/); assert.equal(w.writes(), n);
+  r = await w.run(["setup", "--force"]); assert.equal(r.code, 0, r.out); assert.equal(w.mock.dbs.size, 8);
+  r = await w.run(["sync"]); assert.equal(r.code, 0, r.out);
+});
+
+test("init --page：置き場所を替え、前のワークスペースの鍵は新しいものに入れ替える", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "init-")), cfgPath = join(dir, "config.json"), A = "a".repeat(32), B = "b".repeat(32), ran = [], out = []; open.push(() => rmSync(dir, { recursive: true }));
+  writeFileSync(cfgPath, JSON.stringify({ lichess: "me-1", parentPage: A, materials: ["Deadly"] })); const keys = { "chess-notion": "old", "chess-lichess": "l" }; let answers = ["y", "y", "n", "n"];
+  const o = { cfgPath, data: join(dir, "data"), save: (p, v) => writeFileSync(p, v), getKey: (n) => keys[n], platform: "darwin", tty: true, log: (s) => out.push(s), ask: async (q) => { assert.ok(answers.length, q); return answers.shift(); }, add: (n) => { keys[n] = "new"; return true; }, run: async (a) => { ran.push(a.join(" ")); return 0; },
+    check: { notion: async (k, p) => { assert.equal(p, B); if (k !== "new") throw Object.assign(new Error("x"), { status: 404 }); return 8; }, lichess: async () => {} } };
+  await init({ ...o, page: `https://app.notion.com/p/Lichess-${B}?pvs=4` }); assert.equal(answers.length, 0); assert.deepEqual(ran, ["setup"]);
+  const cfg = JSON.parse(readFileSync(cfgPath, "utf8")); assert.equal(cfg.parentPage, B); assert.deepEqual(cfg.materials, ["Deadly"]); assert.match(out.join("\n"), /新しいURLに替えます/);
+  await assert.rejects(init({ ...o, page: "だめ" }), /URL/);
+});
+
 test("Notionで捨てた行は戻さない", async () => {
   const w = await ready(); await w.run(["sync"]);
   const row = w.mock.rows("対局")[0]; w.mock.pages.get(row.id).in_trash = true;
@@ -292,7 +338,7 @@ test("init：足りない所だけを聞く。使えない鍵は入れ直し、�
   const o = { cfgPath, data: join(dir, "data"), example: join(root, "config.example.json"), save: (p, v) => writeFileSync(p, v), getKey: (n) => keys[n] ?? null, platform: "darwin", tty: true, log: (s) => out.push(s),
     ask: async (q) => { out.push(q); assert.ok(answers.length, `余計な質問: ${q}`); return answers.shift(); }, add: (n) => { keys[n] = adds.shift(); return true; }, run: async (a) => { ran.push(a.join(" ")); return 0; },
     check: { user: async (n) => n === "nobody" && fail(404), notion: async (k, page) => { assert.equal(page, P); if (k !== "good-n") fail(401); if (!shared) { shared = true; fail(404); } return tables; }, lichess: async (k) => k !== "good-l" && fail(401) } };
-  answers = ["y", "nobody", "me-1", "だめ", `https://app.notion.com/p/Lichess-${P}?v=1`, "y", "y", "y", "y", "y", "y"];
+  answers = ["y", "nobody", "me-1", "だめ", `https://app.notion.com/p/Lichess-${P}?v=1`, "y", "y", "n", "y", "y", "y", "y"];
   await init(o); assert.equal(answers.length, 0);
   const cfg = JSON.parse(readFileSync(cfgPath, "utf8")); assert.equal(cfg.lichess, "me-1"); assert.equal(cfg.parentPage, P); assert.equal(cfg.refetchDays, 28);
   assert.deepEqual(ran, ["setup", "sync", "auto on"]); assert.match(out.join("\n"), /使えませんでした[\s\S]*ページが見えません[\s\S]*Lichessの鍵：まだありません/); assert.ok(!/good-|bad-/.test(out.join() + readFileSync(cfgPath, "utf8")));

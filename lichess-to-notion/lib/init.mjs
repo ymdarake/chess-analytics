@@ -22,12 +22,13 @@ const KEYS = {
 };
 
 /** check: { user(名前), notion(鍵, ページ)→そこにある表の数, lichess(鍵) }。だめならstatusの付いたエラー。run: このプログラムの別の命令を動かす */
-export async function init({ cfgPath, example, data, save, getKey, check, run, log, ask = askTty, add = addKey, platform = process.platform, tty = process.stdin.isTTY }) {
+export async function init({ cfgPath, example, data, page, save, getKey, check, run, log, ask = askTty, add = addKey, platform = process.platform, tty = process.stdin.isTTY }) {
   if (platform !== "darwin") throw new Error("initは、Macだけで使えます。ほかでは、READMEの「手で1つずつ進めるとき」を見てください");
   if (!tty) throw new Error("initは、質問に答えながら進めます。ターミナルで直接打ってください");
   const yes = async (q) => { for (;;) { const a = (await ask(`${q} [y/n] `)).toLowerCase(); if (["y", "yes", "はい"].includes(a)) return true; if (["n", "no", "いいえ"].includes(a)) return false; } };
 
   if (process.env.SSH_CONNECTION) log("注意：sshごしでは、鍵がキーチェーンに入らないことがあります。うまくいかないときは、このMacの画面のターミナルで打ってください\n");
+  if (page !== undefined && !pageId(page)) throw new Error("--page のあとには、NotionのページのURLを、'' で囲んで貼ってください");
   log("1/4 設定");
   let cfg = existsSync(cfgPath) ? JSON.parse(readFileSync(cfgPath, "utf8")) : null, dirty = false;
   if (!cfg) {
@@ -40,6 +41,10 @@ export async function init({ cfgPath, example, data, save, getKey, check, run, l
     if (!/^[\w-]{2,30}$/.test(name)) { log("英数字の名前を入れてください"); continue; }
     try { await check.user(name); } catch (e) { if (e.status !== 404) throw e; log(`Lichessに${name}が見つかりません`); continue; }
     cfg.lichess = name; dirty = true;
+  }
+  if (page !== undefined && pageId(page) !== pageId(cfg.parentPage)) {
+    if (pageId(cfg.parentPage)) log("表を置くページを、新しいURLに替えます。前のページには、もう書き込みません");
+    cfg.parentPage = pageId(page); dirty = true;
   }
   while (!pageId(cfg.parentPage)) {
     const id = pageId(await ask("表を置くNotionのページのURL（いまの表があるなら「Lichess用」のページ）: "));
@@ -58,7 +63,15 @@ export async function init({ cfgPath, example, data, save, getKey, check, run, l
         try { const n = await check[k](key, pageId(cfg.parentPage)); if (k === "notion") tables = n; log(`${label}：入っていて、使えます`); break; }
         catch (e) {
           if (k === "notion" && [403, 404].includes(e.status)) { // 鍵は正しいが、ページが見えない
-            log("Notionの鍵は入っていますが、表を置くページが見えません。Notionでそのページを開き、右上のメニューの「接続」で、この鍵の接続を足してください。ページのURLが違っていたときは、nでやめて、config.jsonのparentPageを直してください");
+            log("Notionの鍵は入っていますが、表を置くページが見えません。鍵は、ワークスペースごとに別のものです");
+            if (await yes("別のワークスペースへ移したところですか？（yなら、移した先の鍵に入れ替えます）")) {
+              log("移した先のワークスペースで内部接続を作り、「Lichess用」のページの右上のメニューの「接続」で足してから、その鍵をコピーしてください");
+              if (!await yes("用意できましたか？（nでやめます）")) return;
+              log("次に出る所へ新しい鍵を貼り、Enterを押します。貼っても何も表示されません。確認のため、2回聞かれます");
+              if (!add(name)) log("キーチェーンに入りませんでした。2回とも同じ鍵を貼ったか、確かめてください");
+              continue;
+            }
+            log("Notionでそのページを開き、右上のメニューの「接続」で、この鍵の接続を足してください。ページのURLが違っていたときは、nでやめて、node chess.mjs init --page '正しいURL' を打ってください");
             if (!await yes("足しましたか？（nでやめます）")) return;
             continue;
           }
@@ -76,8 +89,8 @@ export async function init({ cfgPath, example, data, save, getKey, check, run, l
 
   log("\n3/4 Notionの表");
   // 違うページのURLを入れたときに、表をもう1組作ってしまわないようにする
-  if (!tables && !await yes("このページには、まだ表が1つもありません。ここに新しく作りますか？")) { log("config.jsonのparentPageを、いまの表があるページのURLに直してから、もう一度 node chess.mjs init を打ってください"); return; }
-  if (await run(["setup"]) !== 0) throw new Error("表の準備ができませんでした。上の文を見てください");
+  if (!tables && !await yes("このページには、取り込みの表がまだ1つもありません。ここに新しく作りますか？")) { log("いまの表がある「Lichess用」のページのURLで、node chess.mjs init --page 'URL' を打ってください"); return; }
+  if (await run(tables ? ["setup"] : ["setup", "--force"]) !== 0) throw new Error("表の準備ができませんでした。上の文を見てください");
 
   log("\n4/4 取り込み");
   if (await yes("いま1回取り込みますか？") && await run(["sync"]) !== 0) throw new Error("取り込めませんでした。上の文を見てください");

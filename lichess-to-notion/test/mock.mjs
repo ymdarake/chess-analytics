@@ -57,7 +57,7 @@ export function startMock({ games = [], user = null, storm = null, puzzles = nul
     if (H["notion-version"] !== "2026-12-01") throw err(400, "missing_version", "version");
     if (H.authorization !== "Bearer test-token") throw err(401, "unauthorized", "API token is invalid.");
     const P = url.pathname; let r;
-    if ((r = /^\/v1\/blocks\/([^/]+)\/children$/.exec(P))) return { results: [...dbs.values()].map((d) => ({ object: "block", id: d.id, type: "child_database", child_database: { title: d.title } })), has_more: false, next_cursor: null };
+    if ((r = /^\/v1\/blocks\/([^/]+)\/children$/.exec(P))) return { results: [...dbs.values()].filter((d) => (d.parent ?? PARENT).replaceAll("-", "") === r[1].replaceAll("-", "")).map((d) => ({ object: "block", id: d.id, type: "child_database", child_database: { title: d.title } })), has_more: false, next_cursor: null };
     if (P === "/v1/databases" && m === "POST") {
       if (b.parent.page_id.replaceAll("-", "") !== PARENT.replaceAll("-", "")) throw err(404, "object_not_found", "Could not find page");
       const t = b.title[0].text.content, props = b.initial_data_source.properties;
@@ -115,6 +115,16 @@ export function startMock({ games = [], user = null, storm = null, puzzles = nul
     base: `http://127.0.0.1:${server.address().port}`, parent: PARENT, log, fail, views, pages, dbs, ds, err, games,
     rows: (t) => { const d = [...ds.values()].find((x) => x.title === t); return [...pages.values()].filter((p) => p.parent.data_source_id === d.id && !p.in_trash).map((p) => ({ id: p.id, ...Object.fromEntries(Object.entries(out(p).properties).map(([k, v]) => [k, Array.isArray(v[v.type]) ? (v.type === "relation" ? v.relation.map((r) => r.id) : v.type === "multi_select" ? v.multi_select.map((o) => o.name) : v.type === "files" ? v.files[0]?.external.url ?? "" : v[v.type].map((x) => x.plain_text).join("")) : v[v.type]?.name ?? v[v.type]?.start ?? v[v.type]])) })); },
     set: (id, props) => { const p = pages.get(id); setVals(p, ds.get(p.parent.data_source_id), props); },
+    /** 別のワークスペースへの複製。表、列、行の番号は全部変わり、つながりは複製どうしになる。元は、新しい鍵からは見えない */
+    copy: () => {
+      const parent = uuid(seq++), m = new Map(), id = (x) => { if (!m.has(x)) m.set(x, x.startsWith("p") ? `p${seq++}` : uuid(seq++)); return m.get(x); };
+      const moved = { dbs: [...dbs.values()], ds: [...ds.values()], pages: [...pages.values()] }; dbs.clear(); ds.clear(); pages.clear();
+      for (const d of moved.ds) { const n = structuredClone(d); n.id = id(d.id); for (const p of Object.values(n.properties)) { p.id = id(p.id); if (p.relation) { p.relation.data_source_id = id(p.relation.data_source_id); p.relation.dual_property.synced_property_id = id(p.relation.dual_property.synced_property_id); } } ds.set(n.id, n); }
+      for (const d of moved.dbs) { const n = { ...d, id: id(d.id), parent, data_sources: d.data_sources.map((s) => ({ ...s, id: id(s.id) })) }; dbs.set(n.id, n); }
+      for (const v of [...views]) views.push({ ...v, id: uuid(seq++), database_id: id(v.database_id) });
+      for (const p of moved.pages) if (!p.in_trash) { const n = { id: id(p.id), parent: { ...p.parent, data_source_id: id(p.parent.data_source_id) }, in_trash: false, vals: {} }; for (const [k, v] of Object.entries(p.vals)) n.vals[id(k)] = Array.isArray(v) && v[0]?.id && !v[0].type ? v.map((r) => ({ id: id(r.id) })) : structuredClone(v); pages.set(n.id, n); }
+      return parent;
+    },
     close: () => server.close(),
   })));
 }

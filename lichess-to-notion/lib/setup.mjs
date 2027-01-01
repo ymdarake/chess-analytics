@@ -1,10 +1,12 @@
 // 表を作る。すでに同じ名前の表が親ページにあれば、それを使い、足りない列だけ足す。
 import { TABLES, ORDER, columnConfig, titleOf } from "./schema.mjs";
 
-export async function setup(notion, cfg, log) {
+/** prev: 前に使っていた { ids: 表の番号, pages: 表ごとの { キー: 行の番号 } }。force: 前と違っていても進める */
+export async function setup(notion, cfg, log, prev = {}, force = false) {
   if (!cfg.parentPage) throw new Error("config.jsonのparentPageに、表を置くページの番号を入れてください");
   const ids = {};
   const here = (await notion.children(cfg.parentPage)).filter((b) => b.type === "child_database");
+  const copied = await checkCopy(notion, here, prev, force);
   for (const table of ORDER) {
     const { columns, views } = TABLES[table];
     const conf = Object.fromEntries(Object.entries(columns).map(([n, c]) => [n, () => columnConfig(n === "教材" ? { ...c, names: cfg.materials ?? [] } : c, ids)]));
@@ -17,6 +19,7 @@ export async function setup(notion, cfg, log) {
       ids[table] = db.data_sources[0].id;
       const have = (await notion.dataSource(ids[table])).properties;
       checkTypes(table, have, false);
+      checkLinks(table, have, ids);
       const missing = Object.keys(conf).filter((n) => !have[n]);
       if (missing.length) await notion.call("PATCH", `/v1/data_sources/${ids[table]}`, { properties: Object.fromEntries(missing.map((n) => [n, conf[n]()])) }, true);
       log(`${table}：今ある表を使います${missing.length ? `。足した列：${missing.join("、")}` : ""}`);
@@ -35,7 +38,47 @@ export async function setup(notion, cfg, log) {
       for (const v of missing) if (await makeView(notion, db.id, ids[table], v, props, log) && found.length) log(`${table}：足りないビュー「${v.name}」を足しました`);
     }
   }
-  return ids;
+  return { ids, copied };
+}
+
+const plain = (id) => String(id ?? "").replaceAll("-", "");
+
+/**
+ * 表が全部、前と違うものに替わっていたら、別のワークスペースなどへの複製と見なす。
+ * 複製の途中で取り込むと、足りない表や行を作ってしまい、あとから届いた行と二重になる。その前に止める。
+ * 戻り値は、複製でなければnull。複製なら、複製に無かった行 { 表: [キー] }
+ */
+async function checkCopy(notion, here, { ids = {}, pages = {} }, force) {
+  const had = ORDER.filter((t) => ids[t]);
+  if (!had.length) return null;
+  const now = {};
+  for (const t of had) {
+    const b = here.find((x) => [titleOf(t), t].includes(x.child_database.title));
+    if (b) now[t] = (await notion.call("GET", `/v1/databases/${b.id}`)).data_sources[0].id;
+  }
+  const found = Object.keys(now);
+  if (!found.length) {
+    if (!force) throw new Error("このページには、前に使っていた表が1つもありません。表を複製したなら、parentPageが複製した先の「Lichess用」のページかを確かめてください。新しく作り直すなら node chess.mjs setup --force");
+    return null;
+  }
+  if (found.some((t) => plain(now[t]) === plain(ids[t]))) return null;
+  const lost = had.filter((t) => !now[t]), miss = {};
+  if (lost.length && !force) throw new Error(`複製した先に、まだ無い表があります：${lost.join("、")}。複製が終わっていないのかもしれません。何も書いていません。数分待ってから、もう一度打ってください`);
+  for (const t of found) {
+    const { key, keyFrom } = TABLES[t], want = Object.keys(pages[t] ?? {}); if (!key || !want.length) continue;
+    const have = new Set((await notion.rows(now[t], [key, ...(keyFrom ? [keyFrom] : [])])).map((r) => r[key] || r[keyFrom])), no = want.filter((k) => !have.has(k));
+    if (no.length) miss[t] = no;
+  }
+  if (Object.keys(miss).length && !force) throw new Error(`複製した先に、まだ無い行があります：${Object.entries(miss).map(([t, k]) => `${t} ${k.length}行`).join("、")}。複製が終わっていないのかもしれません。何も書いていません。数分待ってから、もう一度打ってください。前に自分で捨てた行だとわかっているときだけ、node chess.mjs setup --force で進めます`);
+  return miss;
+}
+
+/** つながりの列が、別の場所の表を指したままになっていないか */
+function checkLinks(table, have, ids) {
+  for (const [n, c] of Object.entries(TABLES[table].columns)) {
+    const to = c.to && have[n]?.relation?.data_source_id;
+    if (to && ids[c.to] && plain(to) !== plain(ids[c.to])) throw new Error(`表「${table}」の「${n}」の列が、このページの「${titleOf(c.to)}」ではなく、別の表につながっています。Notionで表「${table}」の「${n}」の列だけを消して、もう一度打つと、つなぎ直します`);
+  }
 }
 
 /** 反対側に自動でできるつながりの列に、読める名前を付ける。失敗しても使うのに困らない */

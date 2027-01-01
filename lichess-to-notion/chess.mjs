@@ -10,7 +10,7 @@ import { fetchGames, fetchUser, fetchStorm, fetchPuzzles, fetchHistory, fetchPuz
 import { deriveGame } from "./lib/derive.mjs";
 import { setup } from "./lib/setup.mjs";
 import { sync } from "./lib/sync.mjs";
-import { ORDER } from "./lib/schema.mjs";
+import { ORDER, titleOf } from "./lib/schema.mjs";
 import { coach } from "./lib/coach.mjs";
 import { puzzleText, themeRows, puzzleKey } from "./lib/puzzles.mjs";
 import { byMonth, monthEnds, monthOf, prevMonth } from "./lib/months.mjs";
@@ -22,6 +22,7 @@ import { dayMs, jstDate, jstStamp, addDays, weekTitle, mondayOf, stormDate } fro
 
 const HELP = `使い方: node chess.mjs <命令> [--dry-run] [--all] [--file 対局.ndjson] [--config 設定.json]
   init     はじめの準備。設定、鍵、表、自動の取り込みを、順に聞きながら済ませる(Macだけ)
+           表を別のページやワークスペースへ複製したあとは、init --page 複製した「Lichess用」のURL
   preview  Lichessから読んで画面に出すだけ。Notionの鍵は要らない
   setup    Notionに表を8つ作る(今ある表は使い回す)
   sync     取り込んで、週の数字と来週の課題の案を書く
@@ -30,9 +31,10 @@ const HELP = `使い方: node chess.mjs <命令> [--dry-run] [--all] [--file 対
   send     設定と記録を、sshでつながる別のMacへ移す。send 送り先 [相手のフォルダ]
   --dry-run  syncで、書かずに件数だけ出す
   --all      直近28日だけでなく、config.jsonのsinceから全部見直す
+  --force    setupで、前に使っていた表や行が見つからなくても進める
   --file     Lichessの代わりに、保存した対局を読む`;
 
-const { values: o, positionals: [cmd, sub, third] } = parseArgs({ allowPositionals: true, options: { "dry-run": { type: "boolean" }, all: { type: "boolean" }, file: { type: "string" }, config: { type: "string" }, now: { type: "string" }, auto: { type: "boolean" } } });
+const { values: o, positionals: [cmd, sub, third] } = parseArgs({ allowPositionals: true, options: { "dry-run": { type: "boolean" }, all: { type: "boolean" }, file: { type: "string" }, config: { type: "string" }, now: { type: "string" }, auto: { type: "boolean" }, page: { type: "string" }, force: { type: "boolean" } } });
 const cfgPath = resolve(o.config ?? join(dirname(fileURLToPath(import.meta.url)), "config.json"));
 const data = join(dirname(cfgPath), "data");
 const now = o.now ? Date.parse(o.now) : Date.now();
@@ -120,8 +122,8 @@ async function main() {
   if (cmd === "init") {
     const me = fileURLToPath(import.meta.url);
     await init({
-      cfgPath, data, save, log, example: join(dirname(me), "config.example.json"), getKey: keychain,
-      check: { user: fetchUser, notion: async (key, page) => (await new Notion(key).children(page)).filter((b) => b.type === "child_database").length, lichess: (key) => fetchPuzzles(Date.now(), key) },
+      cfgPath, data, save, log, page: o.page, example: join(dirname(me), "config.example.json"), getKey: keychain,
+      check: { user: fetchUser, notion: async (key, page) => (await new Notion(key).children(page)).filter((b) => b.type === "child_database" && ORDER.some((t) => [t, titleOf(t)].includes(b.child_database.title))).length, lichess: (key) => fetchPuzzles(Date.now(), key) },
       run: (args) => spawnSync(process.execPath, [me, ...args, "--config", cfgPath], { stdio: "inherit" }).status,
     });
     return;
@@ -162,17 +164,22 @@ async function main() {
   takeLock(lock);
   try {
     const prepare = async () => {
-      const before = state.ids; state.ids = await setup(notion, cfg, log);
+      const before = state.ids, { ids, copied } = await setup(notion, cfg, log, state, o.force); state.ids = ids; state.parent = cfg.parentPage;
       // 表が別のものに替わったら、前の表の行の記録は捨てる。残すと「本人が捨てた行」と見なし、新しい表に書かない
-      for (const t of ORDER) if (before[t] !== state.ids[t]) delete state.pages[t];
+      // 複製したときは、前に捨てた行の分だけを残す
+      for (const t of ORDER) if (before[t] !== state.ids[t]) {
+        const old = state.pages[t] ?? {}; delete state.pages[t];
+        if (copied?.[t]) state.pages[t] = Object.fromEntries(copied[t].map((k) => [k, old[k]]));
+      }
       if (["月の記録", "テーマの推移", "パズルの履歴"].some((t) => before[t] !== state.ids[t])) delete state.history;
-      if (before.パズルの履歴 !== state.ids.パズルの履歴) { delete state.pages.解き直し; delete state.open; }
+      if (before.パズルの履歴 !== state.ids.パズルの履歴) { if (!copied) delete state.pages.解き直し; delete state.open; }
       save(statePath, JSON.stringify(state, null, 1));
     };
     if (cmd === "setup") {
       await prepare();
       log("できました。次は node chess.mjs sync --dry-run"); return;
     }
+    if (state.parent && state.parent !== cfg.parentPage) throw new Error("表を置くページが、前と変わっています。先に node chess.mjs init を打ってください");
     const dry = cmd === "week" || Boolean(o["dry-run"]);
     // 更新で表が増えたときは、setupを打ち直さなくても足す
     if (!dry && ORDER.some((t) => state.ids[t]) && ORDER.some((t) => !state.ids[t])) await prepare();
